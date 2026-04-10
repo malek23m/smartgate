@@ -1,0 +1,853 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>Scanner - SmartGate</title>
+<meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>
+<meta name="theme-color" content="#2563eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link id="appFavicon" rel="icon" href="assets/logo-light.png" type="image/png">
+<link id="appAppleTouchIcon" rel="apple-touch-icon" href="assets/logo-light.png">
+<link rel='stylesheet' href='styles.css'>
+<script src='app-ui.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-functions.js'></script>
+<script src='backend-api.js'></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/minified/html5-qrcode.min.js"></script>
+<style>
+#reader{
+  min-height:320px;
+  background:#000;
+  border-radius:12px;
+  overflow:hidden;
+}
+#reader *{
+  max-width:100%;
+}
+#reader__scan_region{
+  min-height:320px !important;
+  height:320px !important;
+  background:#000 !important;
+  display:flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+}
+#reader video,
+#reader__scan_region video{
+  width:100% !important;
+  height:100% !important;
+  object-fit:cover !important;
+  display:block !important;
+  visibility:visible !important;
+  opacity:1 !important;
+}
+#reader canvas,
+#reader__scan_region canvas{
+  display:block !important;
+}
+</style>
+</head>
+<body class="app page-scanner">
+<div class="container">
+  <div class="header">
+    <div class="brand">
+      <div class="logo logo-wordmark">
+        <img class="logo-wordmark-light" src="assets/logo-light.png" alt="SmartGate logo"/>
+        <img class="logo-wordmark-dark" src="assets/logo-dark.png" alt="SmartGate logo dark"/>
+      </div>
+      <div class="brand-meta"><div class="title">SmartGate</div><div class="small" data-i18n="security_scanner">Security Scanner</div></div>
+    </div>
+    <div class="header-actions">
+      <button id="langToggle" class="icon-btn" title="Language">AR</button>
+      <button id="themeToggle" class="icon-btn" title="Dark mode">◐</button>
+      <button id="signOut" class="button" data-i18n="sign_out">Sign Out</button>
+    </div>
+  </div>
+
+  <div class="layout-grid">
+    <div class="content-stack">
+      <div class="card social-top">
+        <div class="social-avatar">SC</div>
+        <div>
+          <div class="title" data-i18n="security_live">Security Live Desk</div>
+          <div class="small" data-i18n="security_live_sub">Real-time gate scanning and manual verification.</div>
+        </div>
+      </div>
+
+      <div class="card center">
+        <h3 data-i18n="scan_qr">Scan QR Code</h3>
+        <div id="gateInfo" class="small" style="margin-bottom:8px"></div>
+
+        <div class="camera-controls">
+          <select id="cameraSelect" class="input" style="width:auto"></select>
+          <button id="startCameraBtn" class="button" type="button" data-i18n="start_camera">Start Camera</button>
+        </div>
+        <div class="camera-controls">
+          <input id="manualQr" class="input" style="width:min(80vw,280px)" data-i18n-ph="manual_qr_entry" placeholder="Manual QR entry"/>
+          <button id="manualScanBtn" class="button" type="button" data-i18n="process_qr">Process QR</button>
+        </div>
+
+        <div id="reader" style="width:min(92vw,360px);margin:0 auto;"></div>
+        <div id="scanResult" class="small" style="margin-top:8px"></div>
+      </div>
+    </div>
+
+    <aside class="side-stack">
+      <div class="card">
+        <div class="side-title" data-i18n="shift_checklist">Shift Checklist</div>
+        <div class="small" data-i18n="shift_checklist_sub">Scan pass, review profile, then choose Allow or Deny.</div>
+      </div>
+      <div class="card">
+        <div class="side-title" data-i18n="live_notes">Live Notes</div>
+        <div class="small" data-i18n="live_notes_sub">Invalid QR attempts are auto-logged for audit.</div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<div class="bottom-nav">
+  <div class="nav-item" onclick="location.href='admin.html'">👥<div>Admin</div></div>
+  <div class="nav-item" onclick="location.href='generate.html'">🆔<div>Resident</div></div>
+  <div class="nav-item active">📷<div>Scanner</div></div>
+</div>
+
+<div id="modalRoot" style="display:none"></div>
+
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyAp0aaaircbjj-qP75ok2Bz16ITJCcpPfA",
+  authDomain: "smartgatefirmo.firebaseapp.com",
+  projectId: "smartgatefirmo",
+  storageBucket: "smartgatefirmo.firebasestorage.app",
+  messagingSenderId: "5902764496",
+  appId: "1:5902764496:web:029d3fd990290c9fc211d5",
+  measurementId: "G-6LFVPDT0SN"
+};
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+const api = window.SmartGateAPI || null;
+
+let scanner = null;
+let scannerStarted = false;
+let isProcessing = false;
+let lastScanText = '';
+let lastScanAt = 0;
+let assignedGate = 'Unknown';
+let securityUid = null;
+let securityName = '';
+let pendingDecision = null;
+let lastCameraError = '';
+let isStartingCamera = false;
+let nativeStream = null;
+let nativeVideo = null;
+let nativeDetector = null;
+let nativeDetectHandle = null;
+let useNativeScanner = false;
+let jsQrLoaded = false;
+
+function showModal(title, body){
+  const root = document.getElementById('modalRoot');
+  root.innerHTML = `<div class="modal-backdrop" onclick="closeModal(event)"><div class="modal" onclick="event.stopPropagation()"><h3>${title}</h3><div class="small" style="margin:8px 0 12px">${body}</div><button class="button" onclick="closeModal(event)">OK</button></div></div>`;
+  root.style.display = 'block';
+}
+
+function closeModal(e){
+  if(e) e.stopPropagation();
+  const root = document.getElementById('modalRoot');
+  root.style.display = 'none';
+  root.innerHTML = '';
+}
+
+function showDecisionModal(data){
+  const root = document.getElementById('modalRoot');
+  const showIdentity = data.qrType === 'daily_id';
+  const photoBlock = showIdentity
+    ? (data.ownerPhotoUrl
+      ? `<div style="margin:8px 0 10px"><img src="${data.ownerPhotoUrl}" alt="Owner photo" style="width:84px;height:84px;border-radius:50%;object-fit:cover;border:2px solid #dbe4f0"/></div>`
+      : `<div class="small" style="margin:8px 0 10px">${t('no_photo')}</div>`)
+    : '';
+  const details = `
+    <div class="small" style="margin:8px 0 12px">
+      ${photoBlock}
+      <div><b>Type:</b> ${data.qrType}</div>
+      <div><b>Owner:</b> ${data.ownerName || '-'}</div>
+      ${data.guestName ? `<div><b>Guest:</b> ${data.guestName}</div>` : ''}
+      <div><b>Unit:</b> ${data.unitId || '-'}</div>
+      <div><b>Vehicle:</b> ${data.vehicleId || '-'}</div>
+      <div><b>Pass Type:</b> ${data.passType || '-'}</div>
+      <div><b>Gate:</b> ${assignedGate}</div>
+      <div style="margin-top:6px"><b>QR:</b> ${data.qrPreview}</div>
+      ${showIdentity ? `<div style="margin-top:8px">
+        <label style="display:flex;align-items:center;gap:8px">
+          <input id="ownerMatchCheck" type="checkbox"/>
+          <span>${t('verify_identity')}</span>
+        </label>
+      </div>` : ''}
+      ${data.validationMessage ? `<div style="margin-top:6px;color:#ef4444"><b>Check:</b> ${data.validationMessage}</div>` : ''}
+    </div>
+  `;
+  root.innerHTML = `<div class="modal-backdrop" onclick="closeModal(event)"><div class="modal" onclick="event.stopPropagation()"><h3>Scan Review</h3>${details}<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="allowBtn" class="button">Allow Entry</button><button id="denyBtn" class="button">Deny Entry</button><button id="cancelBtn" class="button">Cancel</button></div></div></div>`;
+  root.style.display = 'block';
+
+  const allowBtn = document.getElementById('allowBtn');
+  if(data.validationMessage){
+    allowBtn.disabled = true;
+    allowBtn.style.opacity = '0.6';
+    allowBtn.style.cursor = 'not-allowed';
+  }
+  const ownerMatchCheck = document.getElementById('ownerMatchCheck');
+  if(showIdentity && ownerMatchCheck && !allowBtn.disabled){
+    allowBtn.disabled = true;
+    allowBtn.style.opacity = '0.6';
+    allowBtn.style.cursor = 'not-allowed';
+    ownerMatchCheck.onchange = ()=>{
+      const ok = ownerMatchCheck.checked;
+      allowBtn.disabled = !ok;
+      allowBtn.style.opacity = ok ? '1' : '0.6';
+      allowBtn.style.cursor = ok ? 'pointer' : 'not-allowed';
+    };
+  }
+  allowBtn.onclick = ()=> finalizeDecision('Access Granted');
+  document.getElementById('denyBtn').onclick = ()=> finalizeDecision('Access Denied');
+  document.getElementById('cancelBtn').onclick = ()=>{ pendingDecision = null; closeModal(); };
+}
+
+function safeEquals(a, b){
+  return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+}
+
+function hasActiveAccount(userDoc){
+  const status = userDoc.status || 'active';
+  if(status === 'banned') return { ok: false, reason: 'Account is banned.' };
+  if(status === 'timeout'){
+    const until = Number(userDoc.timeoutUntil || 0);
+    if(until > Date.now()){
+      return { ok: false, reason: `Account is timed out until ${new Date(until).toLocaleString()}.` };
+    }
+  }
+  if(userDoc.canUseIdBadge === false){
+    return { ok: false, reason: 'ID badge access disabled by admin.' };
+  }
+  return { ok: true, reason: '' };
+}
+
+function parseGuestPayload(decodedText){
+  if(typeof decodedText !== 'string') return null;
+  if(!decodedText.startsWith('SG1|G|')) return null;
+
+  const parts = decodedText.split('|');
+  if(parts.length < 6) return null;
+
+  return {
+    qrId: parts[2] || '',
+    unitId: parts[3] || '',
+    guestName: parts[4] || '',
+    vehicleId: parts[5] || '',
+    passType: parts[6] || 'gate_pass'
+  };
+}
+
+function parseResidentPayload(decodedText){
+  if(typeof decodedText !== 'string') return null;
+  if(!decodedText.startsWith('SG1|R|')) return null;
+  const parts = decodedText.split('|');
+  if(parts.length < 6) return null;
+  return {
+    uid: parts[2] || '',
+    unitId: parts[3] || '',
+    ownerName: parts[4] || '',
+    dateText: parts[5] || ''
+  };
+}
+
+async function ensureScannerLib(){
+  if(typeof Html5Qrcode !== 'undefined') return true;
+  const urls = [
+    'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/minified/html5-qrcode.min.js',
+    'https://unpkg.com/html5-qrcode@2.3.8/minified/html5-qrcode.min.js'
+  ];
+  for(const url of urls){
+    try{
+      await new Promise((resolve, reject)=>{
+        const s = document.createElement('script');
+        s.src = url;
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+      if(typeof Html5Qrcode !== 'undefined') return true;
+    } catch(_e){}
+  }
+  return false;
+}
+
+function hasNativeDetector(){
+  return typeof BarcodeDetector !== 'undefined';
+}
+
+async function ensureJsQr(){
+  if(jsQrLoaded && typeof jsQR !== 'undefined') return true;
+  const urls = [
+    'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js',
+    'https://unpkg.com/jsqr@1.4.0/dist/jsQR.min.js'
+  ];
+  for(const url of urls){
+    try{
+      await new Promise((resolve, reject)=>{
+        const s = document.createElement('script');
+        s.src = url;
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+      if(typeof jsQR !== 'undefined'){
+        jsQrLoaded = true;
+        return true;
+      }
+    } catch(_e){}
+  }
+  return false;
+}
+
+async function stopNativeScanner(){
+  if(nativeDetectHandle){
+    cancelAnimationFrame(nativeDetectHandle);
+    nativeDetectHandle = null;
+  }
+  if(nativeStream){
+    nativeStream.getTracks().forEach(t=>t.stop());
+    nativeStream = null;
+  }
+  if(nativeVideo){
+    nativeVideo.pause();
+    nativeVideo.srcObject = null;
+    nativeVideo.remove();
+    nativeVideo = null;
+  }
+}
+
+async function startNativeScanner(cameraId){
+  await stopNativeScanner();
+  const reader = document.getElementById('reader');
+  reader.innerHTML = '';
+
+  nativeVideo = document.createElement('video');
+  nativeVideo.setAttribute('autoplay', 'true');
+  nativeVideo.setAttribute('muted', 'true');
+  nativeVideo.setAttribute('playsinline', 'true');
+  nativeVideo.style.width = '100%';
+  nativeVideo.style.height = '100%';
+  nativeVideo.style.objectFit = 'cover';
+  reader.appendChild(nativeVideo);
+
+  const constraints = cameraId
+    ? {video: {deviceId: {exact: cameraId}}}
+    : {video: {facingMode: {ideal: 'environment'}}};
+
+  nativeStream = await navigator.mediaDevices.getUserMedia(constraints);
+  nativeVideo.srcObject = nativeStream;
+  await nativeVideo.play();
+
+  const canBarcodeDetector = hasNativeDetector();
+  if(canBarcodeDetector){
+    nativeDetector = new BarcodeDetector({formats:['qr_code']});
+  } else {
+    const okJsQr = await ensureJsQr();
+    if(!okJsQr){
+      showModal('Scanner Fallback', 'Live camera preview is active, but QR auto-detection libraries are unavailable. Use manual QR input.');
+      return;
+    }
+  }
+
+  const frameCanvas = document.createElement('canvas');
+  const frameCtx = frameCanvas.getContext('2d', { willReadFrequently: true });
+  const detectLoop = async ()=>{
+    if(!nativeVideo || nativeVideo.readyState < 2){
+      nativeDetectHandle = requestAnimationFrame(detectLoop);
+      return;
+    }
+    try{
+      if(nativeDetector){
+        const codes = await nativeDetector.detect(nativeVideo);
+        if(codes && codes.length > 0 && codes[0].rawValue){
+          await handleScan(codes[0].rawValue);
+        }
+      } else if(typeof jsQR !== 'undefined'){
+        const w = nativeVideo.videoWidth || 0;
+        const h = nativeVideo.videoHeight || 0;
+        if(w > 0 && h > 0){
+          frameCanvas.width = w;
+          frameCanvas.height = h;
+          frameCtx.drawImage(nativeVideo, 0, 0, w, h);
+          const img = frameCtx.getImageData(0, 0, w, h);
+          const qr = jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
+          if(qr && qr.data){
+            await handleScan(qr.data);
+          }
+        }
+      }
+    } catch(_e){}
+    nativeDetectHandle = requestAnimationFrame(detectLoop);
+  };
+  nativeDetectHandle = requestAnimationFrame(detectLoop);
+}
+
+document.getElementById('signOut').onclick = ()=>{ auth.signOut(); location.href='index.html'; };
+initAppUI();
+
+document.getElementById('startCameraBtn').onclick = async ()=>{
+  if(!securityUid){
+    showModal('Session Error', 'Security session is not ready yet.');
+    return;
+  }
+  if(isStartingCamera) return;
+  isStartingCamera = true;
+  try{
+    const select = document.getElementById('cameraSelect');
+    if(select.options.length === 0){
+      await setupCameraChoicesInternal(false);
+    }
+    await startSelectedCamera();
+  } finally {
+    isStartingCamera = false;
+  }
+};
+document.getElementById('manualScanBtn').onclick = ()=>{
+  const value = document.getElementById('manualQr').value.trim();
+  if(!value){
+      showModal('Missing Data', 'Enter QR text to process.');
+    return;
+  }
+  handleScan(value);
+};
+
+async function resolveScan(decodedText){
+  const now = Date.now();
+  const normalized = String(decodedText || '').trim();
+  let result = 'Denied';
+  let unitId = '';
+  let ownerName = '';
+  let vehicleId = '';
+  let passType = '';
+  let qrType = 'invalid';
+  let validationMessage = '';
+  let guestDocId = '';
+  let guestQrId = '';
+  let ownerUid = '';
+  let ownerPhotoUrl = '';
+  let guestName = '';
+
+  const payload = parseGuestPayload(normalized);
+  const residentPayload = parseResidentPayload(normalized);
+  guestQrId = payload ? payload.qrId : normalized;
+
+  const guestSnap = await db.collection('guestQRCodes').where('qrId', '==', guestQrId).limit(1).get();
+  if(!guestSnap.empty){
+    guestDocId = guestSnap.docs[0].id;
+    const guest = guestSnap.docs[0].data();
+    qrType = 'guest';
+    ownerName = guest.guestName || '';
+    guestName = guest.guestName || '';
+    unitId = guest.unitId || '';
+    vehicleId = guest.vehicleId || '';
+    passType = guest.passType || 'gate_pass';
+    ownerUid = guest.ownerId || '';
+    if(ownerUid){
+      try{
+        const ownerDoc = await db.collection('users').doc(ownerUid).get();
+        if(ownerDoc.exists){
+          ownerName = ownerDoc.data().name || ownerName;
+        }
+      } catch(_e){}
+    }
+
+    const notExpired = typeof guest.expiresAt === 'number' && guest.expiresAt > now;
+    let consumedByLog = false;
+    try{
+      const recent = await db.collection('accessLogs').where('guestQrId', '==', guestQrId).limit(20).get();
+      recent.forEach(doc=>{
+        const log = doc.data() || {};
+        if(log.qrType === 'guest' && log.result === 'Access Granted'){
+          consumedByLog = true;
+        }
+      });
+    } catch(logErr){
+      console.warn('Guest log consumption check failed:', logErr);
+    }
+    const unused = !guest.usedAt && !consumedByLog;
+    let payloadMatches = true;
+
+    if(payload){
+      payloadMatches = safeEquals(payload.unitId, guest.unitId) && safeEquals(payload.guestName, guest.guestName) && safeEquals(payload.vehicleId, guest.vehicleId) && safeEquals(payload.passType || 'gate_pass', guest.passType || 'gate_pass');
+    }
+
+    if(notExpired && payloadMatches && unused){
+      result = 'Access Granted';
+    } else if(!notExpired){
+      validationMessage = 'Guest pass is expired.';
+    } else if(!payloadMatches){
+      validationMessage = 'QR payload does not match stored guest details.';
+    } else if(!unused){
+      validationMessage = 'Guest pass already used.';
+    }
+  } else {
+    const today = new Date().toISOString().slice(0,10);
+    if(residentPayload){
+      const uidSnap = await db.collection('users').doc(residentPayload.uid).get();
+        if(uidSnap.exists){
+          const resident = uidSnap.data();
+          qrType = 'daily_id';
+          ownerName = resident.name || residentPayload.ownerName || '';
+          unitId = resident.unitid || residentPayload.unitId || '';
+          ownerUid = residentPayload.uid || '';
+          const roleOk = resident.role === 'resident' || resident.role === 'renter';
+          const accountOk = hasActiveAccount(resident);
+          const dateOk = residentPayload.dateText === today;
+          if(roleOk && dateOk && accountOk.ok){
+            result = 'Access Granted';
+          } else if(!dateOk){
+            validationMessage = 'ID badge date is not today.';
+          } else if(!accountOk.ok){
+            validationMessage = accountOk.reason;
+          } else {
+            validationMessage = 'ID badge owner role is not valid.';
+          }
+      } else if(residentPayload.dateText === today){
+        qrType = 'daily_id';
+        ownerName = residentPayload.ownerName || '';
+        unitId = residentPayload.unitId || '';
+        validationMessage = 'Resident profile not found.';
+      }
+    } else {
+      // Backward compatibility with legacy unit-date badge format.
+      const match = normalized.match(/^(.+)-(\d{4}-\d{2}-\d{2})$/);
+      if(match && match[2] === today){
+        const unit = match[1];
+        const residentSnap = await db.collection('users').where('unitid', '==', unit).limit(1).get();
+        if(!residentSnap.empty){
+          const resident = residentSnap.docs[0].data();
+          const accountOk = hasActiveAccount(resident);
+          if((resident.role === 'resident' || resident.role === 'renter') && accountOk.ok){
+            qrType = 'daily_id';
+            ownerName = resident.name || '';
+            unitId = resident.unitid || unit;
+            result = 'Access Granted';
+            ownerUid = residentSnap.docs[0].id;
+          } else if(!accountOk.ok){
+            validationMessage = accountOk.reason;
+          }
+        }
+      } else if(match && match[2] !== today){
+        validationMessage = 'ID badge date is not today.';
+      }
+    }
+  }
+
+  if(qrType === 'invalid' && !validationMessage){
+    validationMessage = 'QR not recognized.';
+  }
+
+  if(ownerUid){
+    try{
+      const ownerSnap = await db.collection('users').doc(ownerUid).get();
+      if(ownerSnap.exists){
+        const od = ownerSnap.data() || {};
+        ownerPhotoUrl = od.photoUrl || od.profilePhotoUrl || od.avatarUrl || '';
+      }
+    } catch(_e){}
+  }
+
+  return {result, unitId, ownerName, vehicleId, passType, qrType, validationMessage, normalized, guestDocId, guestQrId, ownerUid, ownerPhotoUrl, guestName};
+}
+
+async function handleScan(decodedText){
+  const now = Date.now();
+  const normalized = String(decodedText || '').trim();
+  if(isProcessing) return;
+  if(normalized === lastScanText && (now - lastScanAt) < 2500) return;
+
+  isProcessing = true;
+  lastScanText = normalized;
+  lastScanAt = now;
+
+  try{
+    let resolved = null;
+    if(api && api.hasFirebaseFunctions() && api.resolveScan){
+      try{
+        resolved = await api.resolveScan({qrText: normalized});
+        resolved.source = 'server';
+      } catch(err){
+        console.warn('resolveScan fallback:', (api && api.messageFromError) ? api.messageFromError(err) : err);
+      }
+    }
+    if(!resolved){
+      resolved = await resolveScan(normalized);
+      resolved.source = 'local';
+    }
+    resolved.normalized = resolved.normalized || resolved.qrTextNormalized || normalized;
+
+    if(resolved.qrType === 'invalid'){
+      if(resolved.source === 'server' && api && api.hasFirebaseFunctions() && api.finalizeScanDecision){
+        try{
+          await api.finalizeScanDecision({
+            qrText: resolved.normalized,
+            decision: 'Access Denied',
+            identityChecked: false,
+            gate: assignedGate
+          });
+        } catch(err){
+          console.warn('finalizeScanDecision server invalid log failed:', (api && api.messageFromError) ? api.messageFromError(err) : err);
+        }
+      } else {
+        await db.collection('accessLogs').add({
+          qrId: normalized,
+          guestQrId: '',
+          result: 'Access Denied',
+          qrType: 'invalid',
+          ownerName: '',
+          vehicleId: '',
+          passType: '',
+          time: Date.now(),
+          validatedBy: securityUid,
+          validatedByName: securityName,
+          unitId: '',
+          gate: assignedGate
+        });
+      }
+      document.getElementById('scanResult').innerText = `Invalid QR: ${normalized}`;
+      showModal(t('invalid_qr'), 'This QR is not recognized. Entry denied and logged.');
+      return;
+    }
+    pendingDecision = resolved;
+    document.getElementById('scanResult').innerText = `QR: ${normalized} | ${resolved.qrType} | pending decision`;
+    showDecisionModal({
+      qrType: resolved.qrType,
+      ownerName: resolved.ownerName,
+      ownerPhotoUrl: resolved.ownerPhotoUrl,
+      guestName: resolved.guestName,
+      unitId: resolved.unitId,
+      vehicleId: resolved.vehicleId,
+      passType: resolved.passType,
+      qrPreview: normalized.length > 60 ? `${normalized.slice(0,57)}...` : normalized,
+      validationMessage: resolved.validationMessage
+    });
+  } catch(err){
+    console.error(err);
+    showModal('Scan Error', 'Unable to process the QR code. Try again.');
+  } finally {
+    setTimeout(()=>{ isProcessing = false; }, 700);
+  }
+}
+
+async function finalizeDecision(decision){
+  if(!pendingDecision){
+    closeModal();
+    return;
+  }
+
+  const payload = pendingDecision;
+  const identityChecked = !!document.getElementById('ownerMatchCheck')?.checked;
+  pendingDecision = null;
+
+  try{
+    if(payload.source === 'server' && api && api.hasFirebaseFunctions() && api.finalizeScanDecision){
+      await api.finalizeScanDecision({
+        qrText: payload.normalized || payload.qrTextNormalized || '',
+        decision,
+        identityChecked,
+        gate: assignedGate
+      });
+      document.getElementById('scanResult').innerText = `Result: ${decision} | ${payload.qrType} | ${payload.ownerName || 'Unknown'}`;
+      closeModal();
+      return;
+    }
+
+    await db.collection('accessLogs').add({
+      qrId: payload.normalized,
+      guestQrId: payload.guestQrId || '',
+      result: decision,
+      qrType: payload.qrType,
+      ownerName: payload.ownerName,
+      ownerUid: payload.ownerUid || '',
+      identityChecked,
+      vehicleId: payload.vehicleId,
+      passType: payload.passType || '',
+      time: Date.now(),
+      validatedBy: securityUid,
+      validatedByName: securityName,
+      unitId: payload.unitId,
+      gate: assignedGate
+    });
+
+    if(decision === 'Access Granted' && payload.qrType === 'guest' && payload.guestDocId){
+      try{
+        await db.collection('guestQRCodes').doc(payload.guestDocId).set({
+          usedAt: Date.now(),
+          usedBy: securityUid,
+          usedGate: assignedGate
+        }, {merge:true});
+      } catch(markErr){
+        console.warn('Guest one-time mark failed:', markErr);
+      }
+    }
+
+    document.getElementById('scanResult').innerText = `Result: ${decision} | ${payload.qrType} | ${payload.ownerName || 'Unknown'}`;
+    closeModal();
+  } catch(err){
+    console.error(err);
+    showModal('Entry Save Error', `Could not save entry decision: ${err.message || 'Unknown error'}`);
+  }
+}
+
+async function startSelectedCamera(){
+  try{
+    const ok = await ensureScannerLib();
+    useNativeScanner = !ok;
+    if(!useNativeScanner && !scanner){
+      scanner = new Html5Qrcode('reader');
+    }
+
+    if(scannerStarted){
+      try{
+        if(useNativeScanner){
+          await stopNativeScanner();
+        } else if(scanner){
+          await scanner.stop();
+        }
+      } catch(_e){}
+      scannerStarted = false;
+    }
+
+    const select = document.getElementById('cameraSelect');
+    const cameraId = select.value;
+
+    if(navigator.mediaDevices && navigator.mediaDevices.getUserMedia){
+      const stream = await navigator.mediaDevices.getUserMedia({video:true});
+      stream.getTracks().forEach(t=>t.stop());
+    }
+
+    if(useNativeScanner){
+      await startNativeScanner(cameraId || '');
+    } else {
+      try{
+        if(cameraId){
+          await scanner.start(
+            cameraId,
+            { fps: 10, qrbox: {width: 260, height: 260}, aspectRatio: 1 },
+            (decodedText)=> handleScan(decodedText),
+            ()=>{}
+          );
+        } else {
+          throw new Error('No camera ID available.');
+        }
+      } catch(primaryError){
+        // Fallbacks for browsers that reject camera id despite granted permission.
+        await scanner.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: {width: 260, height: 260}, aspectRatio: 1 },
+          (decodedText)=> handleScan(decodedText),
+          ()=>{}
+        ).catch(async ()=>{
+          await scanner.start(
+            { facingMode: 'user' },
+            { fps: 10, qrbox: {width: 260, height: 260}, aspectRatio: 1 },
+            (decodedText)=> handleScan(decodedText),
+            ()=>{}
+          );
+        });
+        console.warn('Primary camera start failed, fallback mode used.', primaryError);
+      }
+    }
+
+    scannerStarted = true;
+    document.getElementById('scanResult').innerText = 'Camera started. Ready to scan.';
+    setTimeout(()=>{
+      const video = document.querySelector('#reader video');
+      if(video){
+        video.setAttribute('playsinline', 'true');
+        video.setAttribute('autoplay', 'true');
+        video.setAttribute('muted', 'true');
+        video.style.width = '100%';
+        video.style.height = '100%';
+      }
+      const scanRegion = document.getElementById('reader__scan_region');
+      if(scanRegion){
+        scanRegion.style.minHeight = '320px';
+        scanRegion.style.height = '320px';
+      }
+    }, 120);
+  } catch(err){
+    console.error('Scanner start error', err);
+    lastCameraError = (err && err.message) ? err.message : String(err);
+    showModal('Camera Error', `Camera could not start. ${lastCameraError}`);
+  }
+}
+
+async function setupCameraChoices(){
+  return setupCameraChoicesInternal(true);
+}
+
+async function setupCameraChoicesInternal(showMessageOnFail){
+  try{
+    const ok = await ensureScannerLib();
+    let cameras = [];
+    if(ok && typeof Html5Qrcode !== 'undefined'){
+      cameras = await Html5Qrcode.getCameras();
+    } else if(navigator.mediaDevices && navigator.mediaDevices.enumerateDevices){
+      const list = await navigator.mediaDevices.enumerateDevices();
+      cameras = list.filter(d=>d.kind === 'videoinput').map((d, i)=>({id:d.deviceId, label:d.label || `Camera ${i+1}`}));
+    }
+    const select = document.getElementById('cameraSelect');
+    select.innerHTML = '';
+
+    cameras.forEach((cam, i)=>{
+      const option = document.createElement('option');
+      option.value = cam.id;
+      option.textContent = cam.label || `Camera ${i+1}`;
+      select.appendChild(option);
+    });
+
+    if(cameras.length === 0 && showMessageOnFail){
+      document.getElementById('scanResult').innerText = 'No camera list detected. Tap Start Camera again.';
+    }
+
+    const backCam = cameras.find(c=>/back|rear|environment/i.test(c.label || ''));
+    if(backCam) select.value = backCam.id;
+
+  } catch(err){
+    console.error(err);
+    if(showMessageOnFail){
+      document.getElementById('scanResult').innerText = 'Camera enumeration failed. Tap Start Camera again.';
+    }
+  }
+}
+
+auth.onAuthStateChanged(async user=>{
+  if(!user){ location.href='index.html'; return; }
+
+  const snap = await db.collection('users').doc(user.uid).get();
+  if(!snap.exists || (snap.data().role!=='security' && snap.data().role!=='ceo')){
+    showModal('Access Denied', 'This page is for security accounts only.');
+    auth.signOut();
+    location.href='index.html';
+    return;
+  }
+
+  securityUid = user.uid;
+  securityName = snap.data().name || '';
+  assignedGate = snap.data().gate || 'Unknown';
+  document.getElementById('gateInfo').innerText = `${t('assigned_gate')}: ${assignedGate}`;
+
+  document.getElementById('scanResult').innerText = 'Ready. Tap Start Camera.';
+  await setupCameraChoicesInternal(false);
+});
+</script>
+</body>
+</html>
+
+

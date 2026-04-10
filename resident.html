@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>Resident - SmartGate</title>
+<link rel='manifest' href='manifest.json'>
+<meta name='apple-mobile-web-app-capable' content='yes'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<link id="appFavicon" rel="icon" href="assets/logo-light.png" type="image/png">
+<link id="appAppleTouchIcon" rel="apple-touch-icon" href="assets/logo-light.png">
+<link rel='stylesheet' href='styles.css'>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js'></script>
+<script>
+const firebaseConfig = {"apiKey": "AIzaSyAp0aaaircbjj-qP75ok2Bz16ITJCcpPfA", "authDomain": "smartgatefirmo.firebaseapp.com", "projectId": "smartgatefirmo", "storageBucket": "smartgatefirmo.firebasestorage.app", "messagingSenderId": "5902764496", "appId": "1:5902764496:web:029d3fd990290c9fc211d5", "measurementId": "G-6LFVPDT0SN"};
+firebase.initializeApp(firebaseConfig);
+</script>
+</head>
+<body class="app">
+<div class="container">
+  <div class="header">
+    <div class="brand">
+      <div class="logo logo-wordmark">
+        <img class="logo-wordmark-light" src="assets/logo-light.png" alt="SmartGate logo"/>
+        <img class="logo-wordmark-dark" src="assets/logo-dark.png" alt="SmartGate logo dark"/>
+      </div>
+      <div class="brand-meta">
+        <div class="title">SmartGate</div>
+        <div class="small">Resident Panel</div>
+      </div>
+    </div>
+    <div><button id="signOut" class="button">Sign out</button></div>
+  </div>
+
+  <div class="card" id="idSection">
+    <div style="text-align:center">
+      <h3>Your ID QR</h3>
+      <canvas id="idQR"></canvas>
+      <div class="small" id="leaseInfo"></div>
+    </div>
+  </div>
+
+  <div class="card" id="guestSection" style="display:none;">
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <div style="font-weight:700">Guest QR Generator</div>
+    </div>
+    <div style="margin-top:8px">
+      <input id="guestName" class="input" placeholder="Guest Name"/>
+      <div style="height:8px"></div>
+      <button class="button" id="genGuestQR">Generate Guest QR</button>
+    </div>
+    <div style="margin-top:12px" id="guestQRContainer"></div>
+  </div>
+</div>
+
+<div class="bottom-nav">
+  <div class="nav-item" onclick="location.href='admin.html'">👥<div>Admin</div></div>
+  <div class="nav-item active">🆔<div>Resident</div></div>
+  <div class="nav-item" onclick="location.href='scanner.html'">📷<div>Scanner</div></div>
+</div>
+
+<div id="modalRoot" style="display:none"></div>
+<script src="https://cdn.jsdelivr.net/npm/qrious@4.0.2/dist/qrious.min.js"></script>
+<script>
+const auth = firebase.auth();
+const db = firebase.firestore();
+
+// SIGN OUT
+document.getElementById('signOut').onclick = ()=>{ auth.signOut(); location.href='index.html'; };
+
+// AUTH CHECK
+auth.onAuthStateChanged(async user=>{
+  if(!user){
+    location.href='index.html';
+  } else {
+    const ud = await db.collection('users').doc(user.uid).get();
+    const data = ud.exists?ud.data():{};
+    if(!data.role || (data.role!=='resident' && data.role!=='renter')){
+      alert('Not authorized'); auth.signOut(); location.href='index.html'; return;
+    }
+    initResident(data, user.uid);
+  }
+});
+
+// INIT RESIDENT PANEL
+function initResident(data, uid){
+  const isRenter = data.role==='renter';
+  const leaseInfo = document.getElementById('leaseInfo');
+
+  // RENTER: show only ID QR with lease info
+  if(isRenter){
+    document.getElementById('guestSection').style.display='none';
+    leaseInfo.innerText = 'Lease ends: ' + (data.leaseEnd||'N/A');
+    generateQRCode(uid, 'idQR');
+    return;
+  }
+
+  // PERMANENT RESIDENT: show guest QR section
+  document.getElementById('guestSection').style.display='block';
+  leaseInfo.innerText = 'Permanent Resident';
+  generateQRCode(uid, 'idQR');
+
+  // Guest QR generation
+  document.getElementById('genGuestQR').onclick = async ()=>{
+    const gName = document.getElementById('guestName').value.trim();
+    if(!gName){ alert('Guest name required'); return; }
+    const qrId = uid+'_'+Date.now();
+    await db.collection('guestQRs').doc(qrId).set({
+      guestName:gName,
+      createdBy:uid,
+      createdAt:Date.now(),
+      expiresAt:Date.now()+24*60*60*1000 // expires in 24h
+    });
+    const container = document.getElementById('guestQRContainer');
+    container.innerHTML = '<h4>Guest QR for '+gName+'</h4><canvas id="guestQR"></canvas>';
+    generateQRCode(qrId, 'guestQR');
+  }
+}
+
+// QR GENERATOR
+function generateQRCode(value, canvasId){
+  const qr = new QRious({element:document.getElementById(canvasId), value:value, size:180});
+}
+</script>
+</body>
+</html>

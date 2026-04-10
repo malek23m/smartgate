@@ -1,0 +1,553 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>Resident - SmartGate</title>
+<meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>
+<meta name="theme-color" content="#2563eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link id="appFavicon" rel="icon" href="assets/logo-light.png" type="image/png">
+<link id="appAppleTouchIcon" rel="apple-touch-icon" href="assets/logo-light.png">
+<link rel='stylesheet' href='styles.css'>
+<script src='app-ui.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-functions.js'></script>
+<script src='backend-api.js'></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
+</head>
+<body class="app">
+<div class="container">
+  <div class="header">
+    <div class="brand">
+      <div class="logo logo-wordmark">
+        <img class="logo-wordmark-light" src="assets/logo-light.png" alt="SmartGate logo"/>
+        <img class="logo-wordmark-dark" src="assets/logo-dark.png" alt="SmartGate logo dark"/>
+      </div>
+      <div class="brand-meta">
+        <div class="title">SmartGate</div>
+        <div class="small" data-i18n="resident_dashboard">Resident Dashboard</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button id="residentReqTop" class="button" style="display:none" data-i18n="renter_req">Renter Req</button>
+      <button id="langToggle" class="icon-btn" title="Language">AR</button>
+      <button id="themeToggle" class="icon-btn" title="Dark mode">◐</button>
+      <button id="signOut" class="button" data-i18n="sign_out">Sign out</button>
+    </div>
+  </div>
+
+  <div class="card center">
+    <div class="tab-controls">
+      <button class="button tab-button" id="tabBadge" data-i18n="id_badge">ID Badge</button>
+      <button class="button tab-button" id="tabGuest" data-i18n="guest_pass">Guest Pass</button>
+      <button class="button tab-button" id="tabNews" data-i18n="community">Community</button>
+    </div>
+
+    <div id="badgeTab">
+      <div class="qr-wrap"><canvas id="dailyQR" class="qr-canvas-large"></canvas></div>
+      <div class="small" id="badgeUnit"></div>
+      <div class="small" data-i18n="badge_daily_hint">Your unique ID badge changes daily</div>
+    </div>
+
+    <div id="guestTab" style="display:none">
+      <input id="guestName" class="input" data-i18n-ph="guest_name" placeholder="Guest Name"/>
+      <div style="height:8px"></div>
+      <input id="vehicleId" class="input" data-i18n-ph="vehicle_id" placeholder="Vehicle ID (Plate)"/>
+      <div style="height:8px"></div>
+      <select id="passType" class="input">
+         <option value="gate_pass" data-i18n="gate_pass">Gate Pass</option>
+         <option value="beach_pass" data-i18n="beach_pass">Beach Pass</option>
+      </select>
+      <button id="genGuest" class="button" style="margin-top:8px" data-i18n="generate_guest_qr">Generate Guest QR</button>
+      <button id="downloadGuestCard" class="button" style="margin-top:8px;display:none" data-i18n="download_guest_pass">Download Guest Pass</button>
+      <div id="guestStatus" class="small" style="margin-top:8px"></div>
+      <div class="qr-wrap"><canvas id="guestQR" class="qr-canvas-large"></canvas></div>
+      <div id="guestMeta" class="guest-meta small" style="display:none"></div>
+      <div class="small" style="margin-top:4px" data-i18n="guest_expire_hint">Guest QR expires in 24 hours</div>
+    </div>
+
+    <div id="newsTab" style="display:none;text-align:left">
+      <div id="newsFeed"></div>
+    </div>
+  </div>
+</div>
+<div id="modalRoot" style="display:none"></div>
+
+<script>
+const firebaseConfig = {"apiKey":"AIzaSyAp0aaaircbjj-qP75ok2Bz16ITJCcpPfA","authDomain":"smartgatefirmo.firebaseapp.com","projectId":"smartgatefirmo"};
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+const api = window.SmartGateAPI || null;
+let lastResidentData = null;
+let lastGuestCardData = null;
+let currentUid = '';
+
+function safeToken(value){
+  return String(value || '').replace(/[|]/g, '/').trim();
+}
+
+function createGuestPayload({qrId, unitId, guestName, vehicleId, passType}){
+  return `SG1|G|${safeToken(qrId)}|${safeToken(unitId)}|${safeToken(guestName)}|${safeToken(vehicleId)}|${safeToken(passType)}`;
+}
+
+function createResidentPayload({uid, unitId, ownerName, dateText}){
+  return `SG1|R|${safeToken(uid)}|${safeToken(unitId)}|${safeToken(ownerName)}|${safeToken(dateText)}`;
+}
+
+function qrSize(){
+  return Math.min(340, Math.max(240, window.innerWidth - 70));
+}
+
+function getAccountRestriction(userData){
+  const now = Date.now();
+  const status = userData.status || 'active';
+  if(status === 'banned'){
+    return { blocked: true, title: t('access_denied'), message: 'Your account is banned.' };
+  }
+  if(status === 'timeout'){
+    const until = Number(userData.timeoutUntil || 0);
+    if(until > now){
+      return { blocked: true, title: t('access_denied'), message: `Your account is timed out until ${new Date(until).toLocaleString()}.` };
+    }
+  }
+  return { blocked: false, title: '', message: '' };
+}
+
+function getLeaseAccessState(data){
+  const now = Date.now();
+  const startRaw = data.leaseStart || data.startDate || '';
+  const endRaw = data.leaseEnd || data.endDate || '';
+  function parseLeaseDate(raw, endOfDay){
+    const value = String(raw || '').trim();
+    if(!value) return null;
+    const isoDay = /^\d{4}-\d{2}-\d{2}$/;
+    if(isoDay.test(value)){
+      return new Date(value + (endOfDay ? 'T23:59:59' : 'T00:00:00'));
+    }
+    const dt = new Date(value);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  if(startRaw){
+    const start = parseLeaseDate(startRaw, false);
+    if(start && now < start.getTime()){
+      return {allowed:false, title:'Lease Not Started', message:`Your lease starts on ${startRaw}.`};
+    }
+  }
+  if(endRaw){
+    const end = parseLeaseDate(endRaw, true);
+    if(end && now > end.getTime()){
+      return {allowed:false, title:'Lease Ended', message:'Your lease has ended. This dashboard is locked.'};
+    }
+  }
+  return {allowed:true, title:'', message:''};
+}
+
+function showModal(title, body){
+  const root = document.getElementById('modalRoot');
+  root.innerHTML = `<div class="modal-backdrop" onclick="closeModal(event)"><div class="modal" onclick="event.stopPropagation()"><h3>${title}</h3><div class="small" style="margin:8px 0 12px">${body}</div><button class="button" onclick="closeModal(event)">OK</button></div></div>`;
+  root.style.display = 'block';
+}
+
+function closeModal(e){
+  if(e) e.stopPropagation();
+  const root = document.getElementById('modalRoot');
+  root.style.display = 'none';
+  root.innerHTML = '';
+}
+
+function downloadDataUrl(filename, dataUrl){
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function drawCenteredText(ctx, text, y, size, weight){
+  ctx.font = `${weight || '600'} ${size}px Inter, Arial, sans-serif`;
+  ctx.fillStyle = '#0f172a';
+  ctx.textAlign = 'center';
+  ctx.fillText(text, ctx.canvas.width / 2, y);
+}
+
+function generateGuestCardImage(){
+  if(!lastGuestCardData){
+    showModal('No Guest Pass', 'Generate a guest pass first, then download it.');
+    return;
+  }
+
+  const srcCanvas = document.getElementById('guestQR');
+  if(!srcCanvas || !srcCanvas.width){
+    showModal('QR Missing', 'Guest QR is not ready yet.');
+    return;
+  }
+
+  const {name, vehicleId, unitId, passType, expiresAt, ownerName} = lastGuestCardData;
+  const card = document.createElement('canvas');
+  card.width = 1080;
+  card.height = 1560;
+  const ctx = card.getContext('2d');
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, card.width, card.height);
+
+  const grad = ctx.createLinearGradient(0, 0, card.width, 0);
+  grad.addColorStop(0, '#2563eb');
+  grad.addColorStop(1, '#7c3aed');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, card.width, 180);
+
+  drawCenteredText(ctx, 'SmartGate', 105, 66, '800');
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '500 36px Inter, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Guest Pass', card.width / 2, 150);
+
+  const qrSizePx = 620;
+  const qrX = (card.width - qrSizePx) / 2;
+  const qrY = 250;
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(qrX - 18, qrY - 18, qrSizePx + 36, qrSizePx + 36);
+  ctx.drawImage(srcCanvas, qrX, qrY, qrSizePx, qrSizePx);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '600 42px Inter, Arial, sans-serif';
+  ctx.textAlign = 'left';
+  const startY = 980;
+  const left = 130;
+  const row = 90;
+  ctx.fillText(`Guest: ${name}`, left, startY);
+  ctx.fillText(`Inviter: ${ownerName || 'N/A'}`, left, startY + row);
+  ctx.fillText(`Vehicle: ${vehicleId}`, left, startY + row * 2);
+  ctx.fillText(`Unit: ${unitId || 'N/A'}`, left, startY + row * 3);
+  ctx.fillText(`Type: ${passType || 'gate_pass'}`, left, startY + row * 4);
+  ctx.fillText(`Expires: ${new Date(expiresAt).toLocaleString()}`, left, startY + row * 5);
+
+  ctx.fillStyle = '#64748b';
+  ctx.font = '500 28px Inter, Arial, sans-serif';
+  ctx.fillText('Show this QR at gate security for access check.', left, 1460);
+
+  const safeName = String(name || 'guest').replace(/[^a-z0-9_-]/gi, '_');
+  const dataUrl = card.toDataURL('image/png');
+  downloadDataUrl(`smartgate_guest_pass_${safeName}.png`, dataUrl);
+}
+
+function setTab(tab){
+  document.getElementById('badgeTab').style.display = tab === 'badge' ? 'block' : 'none';
+  document.getElementById('guestTab').style.display = tab === 'guest' ? 'block' : 'none';
+  document.getElementById('newsTab').style.display = tab === 'news' ? 'block' : 'none';
+  document.getElementById('tabBadge').classList.toggle('inactive', tab !== 'badge');
+  document.getElementById('tabGuest').classList.toggle('inactive', tab !== 'guest');
+  document.getElementById('tabNews').classList.toggle('inactive', tab !== 'news');
+}
+
+async function renderDailyBadge(resident){
+  if(resident.canUseIdBadge === false){
+    document.getElementById('dailyQR').width = 0;
+    document.getElementById('dailyQR').height = 0;
+    document.getElementById('badgeUnit').textContent = t('badge_blocked');
+    return;
+  }
+  let dateText = new Date().toISOString().slice(0,10);
+  let payload = createResidentPayload({
+    uid: resident.__uid || '',
+    unitId: resident.unitid || '',
+    ownerName: resident.name || '',
+    dateText
+  });
+  try{
+    if(api && api.hasFirebaseFunctions() && api.createResidentBadge){
+      const secure = await api.createResidentBadge({});
+      if(secure && secure.qrPayload){
+        payload = secure.qrPayload;
+        dateText = secure.dateText || dateText;
+      }
+    }
+  } catch(err){
+    console.warn('createResidentBadge fallback:', (api && api.messageFromError) ? api.messageFromError(err) : err);
+  }
+  await QRCode.toCanvas(document.getElementById('dailyQR'), payload, {width: qrSize(), margin: 1});
+  document.getElementById('badgeUnit').textContent = `Name: ${resident.name || 'N/A'} | Unit: ${resident.unitid || 'N/A'} | ID: ${resident.__uid || 'N/A'} | Date: ${dateText}`;
+}
+
+document.getElementById('tabBadge').onclick = ()=> setTab('badge');
+document.getElementById('tabGuest').onclick = ()=> setTab('guest');
+document.getElementById('tabNews').onclick = ()=> setTab('news');
+document.getElementById('signOut').onclick = ()=>{ auth.signOut(); location.href='index.html'; };
+document.getElementById('residentReqTop').onclick = ()=>{ if(lastResidentData) openRenterRequestModal(lastResidentData); };
+document.getElementById('downloadGuestCard').onclick = ()=> generateGuestCardImage();
+window.addEventListener('resize', ()=>{ if(lastResidentData) renderDailyBadge(lastResidentData); });
+initAppUI();
+
+async function loadNewsFeed(){
+  const feed = document.getElementById('newsFeed');
+  feed.innerHTML = '';
+  try{
+    const snap = await db.collection('communityNews').orderBy('createdAt','desc').limit(20).get();
+    if(snap.empty){
+      feed.innerHTML = `<div class="small">${t('no_community_posts')}</div>`;
+      return;
+    }
+    snap.forEach(doc=>{
+      const n = doc.data();
+      const likes = Number(n.likes || 0);
+      const dislikes = Number(n.dislikes || 0);
+      const myVote = (n.voteBy && currentUid) ? Number(n.voteBy[currentUid] || 0) : 0;
+      const item = document.createElement('div');
+      item.className = 'news-card';
+      item.innerHTML = `<div class="news-head"><div class="news-author">${n.postedBy || 'Admin'}</div><div class="news-time">${new Date(n.createdAt || Date.now()).toLocaleString()}</div></div>
+        <div class="news-title">${n.title || ''}</div>
+        <div class="news-body">${n.body || ''}</div>
+        ${n.imageUrl ? `<img class="news-image" src="${n.imageUrl}" alt="post image"/>` : ''}
+        <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+          <button class="button" data-like="${doc.id}" style="min-height:36px;padding:6px 10px;opacity:${myVote===1?'1':'0.85'}">${t('likes')} (${likes})</button>
+          <button class="button" data-dislike="${doc.id}" style="min-height:36px;padding:6px 10px;opacity:${myVote===-1?'1':'0.85'}">${t('dislikes')} (${dislikes})</button>
+        </div>`;
+      feed.appendChild(item);
+      const likeBtn = item.querySelector(`[data-like="${doc.id}"]`);
+      const dislikeBtn = item.querySelector(`[data-dislike="${doc.id}"]`);
+      likeBtn.onclick = ()=> voteNews(doc.id, 1);
+      dislikeBtn.onclick = ()=> voteNews(doc.id, -1);
+    });
+  } catch(err){
+    feed.innerHTML = `<div class="small">Failed to load news: ${err.message || 'Unknown error'}</div>`;
+  }
+}
+
+async function voteNews(postId, vote){
+  if(!currentUid) return;
+  if(api && api.hasFirebaseFunctions() && api.voteCommunityNews){
+    try{
+      await api.voteCommunityNews({postId, vote});
+      await loadNewsFeed();
+      return;
+    } catch(err){
+      console.warn('voteCommunityNews fallback:', (api && api.messageFromError) ? api.messageFromError(err) : err);
+    }
+  }
+  const ref = db.collection('communityNews').doc(postId);
+  await db.runTransaction(async tx=>{
+    const snap = await tx.get(ref);
+    if(!snap.exists) return;
+    const data = snap.data() || {};
+    const voteBy = data.voteBy || {};
+    const prev = Number(voteBy[currentUid] || 0);
+    let likes = Number(data.likes || 0);
+    let dislikes = Number(data.dislikes || 0);
+
+    if(prev === vote){
+      delete voteBy[currentUid];
+      if(vote === 1) likes = Math.max(0, likes - 1);
+      if(vote === -1) dislikes = Math.max(0, dislikes - 1);
+    } else {
+      voteBy[currentUid] = vote;
+      if(prev === 1) likes = Math.max(0, likes - 1);
+      if(prev === -1) dislikes = Math.max(0, dislikes - 1);
+      if(vote === 1) likes += 1;
+      if(vote === -1) dislikes += 1;
+    }
+    tx.set(ref, { voteBy, likes, dislikes }, { merge: true });
+  });
+  await loadNewsFeed();
+}
+
+function openRenterRequestModal(userData){
+  if(userData.canRequestRenter === false){
+    showModal('Request Disabled', 'You are not allowed to request renter accounts.');
+    return;
+  }
+  const root = document.getElementById('modalRoot');
+  root.innerHTML = `<div class="modal-backdrop" onclick="closeModal(event)"><div class="modal" onclick="event.stopPropagation()">
+    <h3>Renter Account Request</h3>
+    <label>Name</label><input id="rrName" class="input" value="${userData.name || ''}" />
+    <div style="height:8px"></div><label>Email</label><input id="rrEmail" class="input" value="${userData.email || ''}" />
+    <div style="height:8px"></div><label>Unit ID</label><input id="rrUnit" class="input" value="${userData.unitid || ''}" />
+    <div style="height:8px"></div><label>Lease Start Date</label><input id="rrStartDate" class="input" placeholder="YYYY-MM-DD" />
+    <div style="height:8px"></div><label>Lease End Date</label><input id="rrEndDate" class="input" placeholder="YYYY-MM-DD" />
+    <div style="height:8px"></div><label>Note</label><input id="rrNote" class="input" placeholder="Optional note" />
+    <div style="display:flex;gap:8px;margin-top:12px"><button id="rrSend" class="button">Send Request</button><button id="rrCancel" class="button">Cancel</button></div>
+  </div></div>`;
+  root.style.display = 'block';
+  document.getElementById('rrCancel').onclick = ()=> closeModal();
+  document.getElementById('rrSend').onclick = async ()=>{
+    const name = document.getElementById('rrName').value.trim();
+    const email = document.getElementById('rrEmail').value.trim();
+    const unitId = document.getElementById('rrUnit').value.trim();
+    const startDate = document.getElementById('rrStartDate').value.trim();
+    const endDate = document.getElementById('rrEndDate').value.trim();
+    const note = document.getElementById('rrNote').value.trim();
+    if(!name || !email || !unitId || !startDate || !endDate){
+      showModal('Missing Data', 'Name, email, unit and lease dates are required.');
+      return;
+    }
+    if(api && api.hasFirebaseFunctions() && api.createRenterRequest){
+      await api.createRenterRequest({name, email, unitId, startDate, endDate, note});
+    } else {
+      await db.collection('renterRequests').add({
+        name,
+        email,
+        unitId,
+        startDate,
+        endDate,
+        note,
+        status:'pending',
+        createdAt:Date.now(),
+        requesterUid: userData.__uid || '',
+        requesterName: userData.name || '',
+        requesterUnit: userData.unitid || ''
+      });
+    }
+    closeModal();
+    showModal('Sent', 'Renter account request sent to admin.');
+  };
+}
+
+auth.onAuthStateChanged(async user=>{
+  if(!user){ location.href='index.html'; return; }
+
+  const ud = await db.collection('users').doc(user.uid).get();
+  if(!ud.exists){
+    showModal('Access Error', 'User profile not found.');
+    auth.signOut();
+    location.href='index.html';
+    return;
+  }
+
+  const resident = ud.data();
+  const restriction = getAccountRestriction(resident);
+  if(restriction.blocked){
+    showModal(restriction.title, restriction.message);
+    auth.signOut();
+    location.href='index.html';
+    return;
+  }
+  currentUid = user.uid;
+  const residentWithUid = {...resident, __uid: user.uid};
+  lastResidentData = residentWithUid;
+  const role = resident.role;
+  if(role!=='resident' && role!=='renter' && role!=='ceo'){
+    showModal('Access Denied', 'This page is for resident accounts only.');
+    auth.signOut();
+    location.href='index.html';
+    return;
+  }
+  if(role === 'renter'){
+    const leaseState = getLeaseAccessState(resident);
+    if(!leaseState.allowed){
+      showModal(leaseState.title, leaseState.message);
+      auth.signOut();
+      location.href='index.html';
+      return;
+    }
+  }
+
+  setTab('badge');
+  await renderDailyBadge(residentWithUid);
+  await loadNewsFeed();
+
+  const subtitle = document.querySelector('.header .small');
+  if(subtitle){
+    subtitle.textContent = role === 'renter' ? 'Renter Dashboard' : 'Resident Dashboard';
+  }
+
+  if((role==='resident' || role==='ceo') && resident.canGenerateGuests!==false){
+    document.getElementById('tabGuest').style.display='inline-block';
+    document.getElementById('genGuest').onclick = async ()=>{
+      const guestBtn = document.getElementById('genGuest');
+      const guestStatus = document.getElementById('guestStatus');
+      const name = document.getElementById('guestName').value.trim();
+      const vehicleId = document.getElementById('vehicleId').value.trim().toUpperCase();
+      const passType = document.getElementById('passType').value;
+
+      if(!name){ showModal('Missing Data', 'Enter guest name before generating QR.'); return; }
+      if(!vehicleId){ showModal('Missing Data', 'Enter vehicle ID before generating QR.'); return; }
+
+      guestBtn.disabled = true;
+      guestBtn.textContent = t('generating');
+      guestStatus.textContent = '';
+      try{
+        const unitId = resident.unitid || '';
+        let payload = '';
+        let expiresAt = Date.now() + 24*60*60*1000;
+
+        if(api && api.hasFirebaseFunctions() && api.createGuestPass){
+          const secure = await api.createGuestPass({guestName: name, vehicleId, passType});
+          payload = secure.qrPayload || '';
+          expiresAt = Number(secure.expiresAt || expiresAt);
+        } else {
+          const guestRef = db.collection('guestQRCodes').doc();
+          const qrId = `G-${guestRef.id}`;
+          payload = createGuestPayload({qrId, unitId, guestName: name, vehicleId, passType});
+          await guestRef.set({
+            ownerId: user.uid,
+            ownerName: resident.name || '',
+            unitId,
+            guestName: name,
+            vehicleId,
+            passType,
+            qrId,
+            qrPayload: payload,
+            passVersion: 'SG1',
+            createdAt: Date.now(),
+            expiresAt
+          });
+        }
+        if(!payload){ throw new Error('Guest payload is empty.'); }
+
+        await QRCode.toCanvas(document.getElementById('guestQR'), payload, {width: qrSize(), margin: 1});
+        const meta = document.getElementById('guestMeta');
+        meta.style.display = 'block';
+        meta.innerHTML = `Guest: ${name}<br>Inviter: ${resident.name || 'N/A'}<br>Vehicle: ${vehicleId}<br>Unit: ${unitId || 'N/A'}<br>Type: ${passType}<br>Expires: ${new Date(expiresAt).toLocaleString()}`;
+        lastGuestCardData = {name, vehicleId, unitId, passType, expiresAt, ownerName: resident.name || ''};
+        document.getElementById('downloadGuestCard').style.display = 'inline-block';
+        guestStatus.textContent = 'Guest pass generated successfully.';
+        showModal('Guest Pass Ready', `Guest pass created for ${name}. Security can scan this QR with unit and vehicle details embedded.`);
+      } catch(err){
+        console.error(err);
+        guestStatus.textContent = 'Failed to create guest pass.';
+        showModal('Guest Pass Error', `Could not save guest pass: ${err.message || 'Unknown error'}`);
+      } finally {
+        guestBtn.disabled = false;
+        guestBtn.textContent = t('generate_guest_qr');
+      }
+    };
+  } else {
+    document.getElementById('tabGuest').style.display='none';
+    if(document.getElementById('newsTab').style.display !== 'block'){
+      setTab('badge');
+    }
+  }
+
+  if(role === 'resident' || role === 'ceo'){
+    if(resident.canRequestRenter === false){
+      document.getElementById('residentReqTop').style.display = 'none';
+    } else {
+      document.getElementById('residentReqTop').style.display = 'inline-block';
+    }
+  } else {
+    document.getElementById('residentReqTop').style.display = 'none';
+    document.getElementById('tabGuest').style.display = 'none';
+  }
+
+  if(role === 'renter'){
+    document.getElementById('tabGuest').style.display = 'none';
+  }
+
+  if(resident.canUseIdBadge === false){
+    document.getElementById('tabBadge').style.display = 'none';
+    if(document.getElementById('newsTab').style.display !== 'block'){
+      setTab(document.getElementById('tabGuest').style.display === 'none' ? 'news' : 'guest');
+    }
+  }
+});
+</script>
+</body>
+</html>
+
+

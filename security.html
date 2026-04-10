@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>Security - SmartGate</title>
+<link rel='manifest' href='manifest.json'>
+<meta name='apple-mobile-web-app-capable' content='yes'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<link id="appFavicon" rel="icon" href="assets/logo-light.png" type="image/png">
+<link id="appAppleTouchIcon" rel="apple-touch-icon" href="assets/logo-light.png">
+<link rel='stylesheet' href='styles.css'>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js'></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.7/minified/html5-qrcode.min.js"></script>
+<script>
+const firebaseConfig = {"apiKey": "AIzaSyAp0aaaircbjj-qP75ok2Bz16ITJCcpPfA", "authDomain": "smartgatefirmo.firebaseapp.com", "projectId": "smartgatefirmo", "storageBucket": "smartgatefirmo.firebasestorage.app", "messagingSenderId": "5902764496", "appId": "1:5902764496:web:029d3fd990290c9fc211d5", "measurementId": "G-6LFVPDT0SN"};
+firebase.initializeApp(firebaseConfig);
+</script>
+</head>
+<body class="app">
+<div class="container">
+  <div class="header">
+    <div class="brand">
+      <div class="logo logo-wordmark">
+        <img class="logo-wordmark-light" src="assets/logo-light.png" alt="SmartGate logo"/>
+        <img class="logo-wordmark-dark" src="assets/logo-dark.png" alt="SmartGate logo dark"/>
+      </div>
+      <div class="brand-meta">
+        <div class="title">SmartGate</div>
+        <div class="small">Security Panel</div>
+      </div>
+    </div>
+    <div><button id="signOut" class="button">Sign out</button></div>
+  </div>
+
+  <div class="card">
+    <div style="margin-bottom:8px; display:flex; gap:8px; align-items:center;">
+      <label>Gate:</label>
+      <select id="gateSelect" class="input">
+        <option value="Gate A">Gate A</option>
+        <option value="Gate B">Gate B</option>
+        <option value="Gate C">Gate C</option>
+      </select>
+    </div>
+    <div id="qrScanner" style="width:100%; max-width:400px; margin:0 auto;"></div>
+    <div id="scanResult" class="center" style="margin-top:12px; font-weight:700;"></div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <div style="font-weight:700">Recent Access Logs</div>
+    <table class="table" id="logsTable">
+      <thead><tr><th>Date</th><th>User</th><th>Unit</th><th>Result</th><th>QR</th><th>Gate</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="bottom-nav">
+  <div class="nav-item" onclick="location.href='admin.html'">👥<div>Admin</div></div>
+  <div class="nav-item" onclick="location.href='generate.html'">🆔<div>Resident</div></div>
+  <div class="nav-item active">📷<div>Scanner</div></div>
+</div>
+
+<script>
+const auth = firebase.auth();
+const db = firebase.firestore();
+
+document.getElementById('signOut').onclick = ()=>{ auth.signOut(); location.href='index.html'; };
+
+// AUTH CHECK
+auth.onAuthStateChanged(async user=>{
+  if(!user){ location.href='index.html'; return; }
+  const ud = await db.collection('users').doc(user.uid).get();
+  const data = ud.exists?ud.data():{};
+  if(data.role!=='security'){ alert('Not authorized'); auth.signOut(); location.href='index.html'; return; }
+  initScanner(user.uid);
+  loadLogs();
+});
+
+// SCANNER
+function initScanner(securityUid){
+  const html5QrCode = new Html5Qrcode("qrScanner");
+  const qrConfig = {fps:10, qrbox:250};
+
+  html5QrCode.start({ facingMode: "environment" }, qrConfig, async (decodedText)=>{
+    const gate = document.getElementById('gateSelect').value;
+    let resultText='Denied';
+
+    // CHECK IF QR IS VALID
+    let qrData = null;
+    try{
+      // Guest QR check
+      const guestSnap = await db.collection('guestQRs').doc(decodedText).get();
+      if(guestSnap.exists){
+        const g = guestSnap.data();
+        if(Date.now() <= g.expiresAt){ qrData = {name:g.guestName, unitId:g.createdBy}; resultText='Granted'; }
+      } else {
+        // Permanent ID QR check
+        const uidSnap = await db.collection('users').doc(decodedText).get();
+        if(uidSnap.exists && uidSnap.data().role==='resident'){ qrData = {name:uidSnap.data().name, unitId:uidSnap.data().unitid}; resultText='Granted'; }
+      }
+    } catch(e){ console.error(e); }
+
+    // SHOW RESULT
+    document.getElementById('scanResult').innerText = resultText + (qrData?(' - '+qrData.name):'');
+    
+    // LOG TO FIRESTORE
+    await db.collection('accessLogs').add({
+      qrId: decodedText,
+      result: resultText,
+      time: Date.now(),
+      validatedBy: securityUid,
+      unitId: qrData?qrData.unitId:'',
+      gate: gate
+    });
+
+    loadLogs();
+  }).catch(err=>{
+    console.error("QR init error:", err);
+  });
+}
+
+// LOAD RECENT LOGS
+async function loadLogs(){
+  const tbody = document.querySelector('#logsTable tbody');
+  tbody.innerHTML='';
+  const snap = await db.collection('accessLogs').orderBy('time','desc').limit(100).get();
+  for(const d of snap.docs){
+    const o = d.data();
+    const t = new Date(o.time).toLocaleString();
+    let uname='';
+    if(o.validatedBy){
+      const ud = await db.collection('users').doc(o.validatedBy).get();
+      uname = ud.exists?ud.data().name:'';
+    }
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${t}</td><td>${uname}</td><td>${o.unitId||''}</td><td>${o.result||''}</td><td>${o.qrId||''}</td><td>${o.gate||''}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+</script>
+</body>
+</html>

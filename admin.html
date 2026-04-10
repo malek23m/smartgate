@@ -1,0 +1,945 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>Admin - SmartGate</title>
+<meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1'>
+<meta name="theme-color" content="#2563eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link id="appFavicon" rel="icon" href="assets/logo-light.png" type="image/png">
+<link id="appAppleTouchIcon" rel="apple-touch-icon" href="assets/logo-light.png">
+  <link rel='stylesheet' href='styles.css?v=5'>
+<script src='app-ui.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-storage.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-functions.js'></script>
+<script src='backend-api.js'></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyAp0aaaircbjj-qP75ok2Bz16ITJCcpPfA",
+  authDomain: "smartgatefirmo.firebaseapp.com",
+  projectId: "smartgatefirmo",
+  storageBucket: "smartgatefirmo.firebasestorage.app",
+  messagingSenderId: "5902764496",
+  appId: "1:5902764496:web:029d3fd990290c9fc211d5",
+  measurementId: "G-6LFVPDT0SN"
+};
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+const storage = firebase.storage();
+// Cloudinary upload config (unsigned preset)
+const CLOUDINARY_CLOUD_NAME = 'dy67xacpd';
+const CLOUDINARY_UPLOAD_PRESET = 'SmartGate';
+</script>
+</head>
+<body class="app">
+<div class="container">
+  <div class="header">
+    <div class="brand">
+      <div class="logo logo-wordmark">
+        <img class="logo-wordmark-light" src="assets/logo-light.png" alt="SmartGate logo"/>
+        <img class="logo-wordmark-dark" src="assets/logo-dark.png" alt="SmartGate logo dark"/>
+      </div>
+      <div class="brand-meta"><div class="title">SmartGate</div><div class="small" data-i18n="admin_panel">Admin Panel</div></div>
+    </div>
+    <div class="header-actions">
+      <button id="langToggle" class="icon-btn" title="Language">AR</button>
+      <button id="themeToggle" class="icon-btn" title="Dark mode">◐</button>
+      <button id="signOut" class="button" data-i18n="sign_out">Sign Out</button>
+    </div>
+  </div>
+
+  <div class="admin-layout">
+    <aside class="sidebar">
+      <div class="sidebar-title">Admin Menu</div>
+      <div class="side-nav">
+        <select id="adminSectionSelect" class="input admin-select">
+          <option value="users">Users</option>
+          <option value="rents">Rents</option>
+          <option value="logs">Logs</option>
+          <option value="news">Community</option>
+          <option value="actions">Actions</option>
+        </select>
+        <button id="navUsers" class="active">Users</button>
+        <button id="navRents">Rents</button>
+        <button id="navLogs">Logs</button>
+        <button id="navNews">Community</button>
+        <button id="navActions">Actions</button>
+      </div>
+    </aside>
+
+    <div class="admin-content">
+      <div class="section active" id="sectionUsers">
+        <div class="card">
+    <div style="display:flex;gap:8px;align-items:center;justify-content:space-between">
+      <div style="flex:1"><input id="userSearch" class="search" data-i18n-ph="search_users" placeholder="Search by name, email, or unit"/></div>
+      <div style="display:flex;gap:8px">
+        <button class="button" id="addUserBtn" data-i18n="add_user">+ Add User</button>
+        <button class="button" id="refreshBtn" data-i18n="refresh">Refresh</button>
+      </div>
+    </div>
+    <div style="margin-top:12px" class="table-wrap">
+      <table class="table" id="usersTable">
+        <thead><tr><th>Name</th><th>Email</th><th>Unit</th><th>Role</th><th>Status</th><th>Guest QR</th><th>ID Badge</th><th>Actions</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+        </div>
+      </div>
+
+      <div class="section" id="sectionActions">
+        <div class="card" style="margin-top:0">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div style="font-weight:700">Admin Actions</div>
+          <div class="small">Operational controls</div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button class="button" id="sendTempPasswordBtn">Send Temporary Password Reset Link</button>
+        </div>
+      </div>
+      </div>
+      <div class="section" id="sectionRents">
+      <div class="card" style="margin-top:10px">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div style="font-weight:700">Renter Requests <span id="reqBadge"></span></div>
+          <div><button class="button" id="refreshReqs">Refresh</button></div>
+        </div>
+        <div id="reqList" style="margin-top:8px"></div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div style="font-weight:700">Approved Renters (Pending Account Setup)</div>
+          <div><button class="button" id="refreshApproved">Refresh</button></div>
+        </div>
+        <div id="approvedRenters" style="margin-top:8px"></div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div style="font-weight:700">Active Renters</div>
+          <div><button class="button" id="refreshRenters">Refresh</button></div>
+        </div>
+        <div id="activeRenters" style="margin-top:8px"></div>
+      </div>
+      </div>
+      <div class="section" id="sectionLogs">
+      <div style="height:8px"></div>
+      <input id="logsSearch" class="search" placeholder="Search logs by name, unit, QR, gate, result"/>
+      <div style="height:8px"></div>
+      <div class="card" style="margin-bottom:12px">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div style="font-weight:700">Suspicious Activity (Guest QR Volume)</div>
+          <div><button class="button" id="refreshSuspicious">Refresh</button></div>
+        </div>
+        <div class="small" style="margin-top:6px">Shows users generating many guest passes today.</div>
+        <div id="suspiciousList" style="margin-top:8px"></div>
+      </div>
+      <div class="table-wrap">
+        <table class="table" id="logsTable">
+        <thead><tr><th>Date</th><th>Validator</th><th>Owner</th><th>Unit</th><th>Vehicle</th><th>Pass</th><th>Type</th><th>Result</th><th>QR</th></tr></thead>
+        <tbody></tbody>
+        </table>
+      </div>
+      </div>
+      <div class="section" id="sectionNews">
+      <div style="height:8px"></div>
+      <input id="newsTitle" class="input" placeholder="News title"/>
+      <div style="height:8px"></div>
+      <textarea id="newsBody" class="input" placeholder="News content" style="min-height:90px;resize:vertical"></textarea>
+      <div style="height:8px"></div>
+      <input id="newsImageFile" type="file" accept="image/*" class="input"/>
+      <div style="height:8px"></div>
+      <button id="postNewsBtn" class="button" data-i18n="post_news">Post News</button>
+      <div id="newsStatus" class="small" style="margin-top:8px"></div>
+      <div id="newsList" style="margin-top:10px"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="bottom-nav">
+  <div class="nav-item active">👥<div>Admin</div></div>
+  <div class="nav-item" onclick="location.href='generate.html'">🆔<div>Resident</div></div>
+  <div class="nav-item" onclick="location.href='renter.html'">🏠<div>Renter</div></div>
+  <div class="nav-item" onclick="location.href='scanner.html'">📷<div>Scanner</div></div>
+</div>
+
+<div id="modalRoot" style="display:none"></div>
+
+<script>
+const api = window.SmartGateAPI || null;
+function closeModal(e){
+  if(e) e.stopPropagation();
+  const root=document.getElementById('modalRoot');
+  root.style.display='none';
+  root.innerHTML='';
+}
+
+function showModal(html){
+  const root=document.getElementById('modalRoot');
+  root.innerHTML='<div class="modal-backdrop" onclick="closeModal(event)"><div class="modal" onclick="event.stopPropagation()">'+html+'</div></div>';
+  root.style.display='block';
+}
+
+function showMessage(title, message){
+  showModal(`<h3>${title}</h3><div class="small" style="margin:8px 0 12px">${message}</div><button class="button" onclick="closeModal(event)">${t('ok')}</button>`);
+}
+
+function openPasswordResetModal(){
+  const html = `<h3>Password Reset</h3>
+    <div class="small" style="margin-bottom:8px">Send a reset email or copy a reset link.</div>
+    <label>Email</label><input id="resetEmail" class="input" placeholder="user@example.com"/>
+    <div id="resetStatus" class="small" style="margin-top:8px"></div>
+    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+      <button id="sendResetBtn" class="button">Send Reset Email</button>
+      <button id="copyResetBtn" class="button">Copy Reset Link</button>
+      <button id="resetCloseBtn" class="button">Close</button>
+    </div>`;
+  showModal(html);
+  document.getElementById('resetCloseBtn').onclick = ()=> closeModal();
+  document.getElementById('sendResetBtn').onclick = async ()=>{
+    const email = document.getElementById('resetEmail').value.trim();
+    const status = document.getElementById('resetStatus');
+    if(!email){ showMessage('Missing Data', 'Enter an email first.'); return; }
+    status.textContent = 'Sending...';
+    try{
+      await auth.sendPasswordResetEmail(email);
+      status.textContent = 'Reset email sent.';
+    } catch(err){
+      status.textContent = '';
+      showMessage('Send Failed', err.message || 'Failed to send reset email.');
+    }
+  };
+  document.getElementById('copyResetBtn').onclick = async ()=>{
+    const email = document.getElementById('resetEmail').value.trim();
+    const status = document.getElementById('resetStatus');
+    if(!email){ showMessage('Missing Data', 'Enter an email first.'); return; }
+    status.textContent = 'Generating link...';
+    try{
+      if(api && api.hasFirebaseFunctions() && api.sendPasswordResetLink){
+        const secure = await api.sendPasswordResetLink({email});
+        if(!secure || !secure.link){
+          throw new Error('Unable to generate reset link.');
+        }
+        await navigator.clipboard.writeText(secure.link);
+      } else {
+        const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${firebaseConfig.apiKey}`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            requestType: 'PASSWORD_RESET',
+            email,
+            returnOobLink: true
+          })
+        });
+        const data = await res.json();
+        if(!res.ok || !data.oobLink){
+          throw new Error(data.error?.message || 'Unable to generate reset link.');
+        }
+        await navigator.clipboard.writeText(data.oobLink);
+      }
+      status.textContent = 'Reset link copied to clipboard.';
+    } catch(err){
+      status.textContent = '';
+      showMessage('Copy Failed', err.message || 'Failed to copy reset link.');
+    }
+  };
+}
+
+function textCell(tr, value){
+  const td = document.createElement('td');
+  td.textContent = value || '';
+  tr.appendChild(td);
+}
+
+async function resolveUserName(uid, cache){
+  if(!uid) return '';
+  if(cache[uid] !== undefined) return cache[uid];
+  const snap = await db.collection('users').doc(uid).get();
+  cache[uid] = snap.exists ? (snap.data().name || '') : '';
+  return cache[uid];
+}
+
+function getStatusLabel(status){
+  return t(status || 'active');
+}
+
+function getTimeoutDaysValue(timeoutUntil){
+  if(!timeoutUntil || timeoutUntil <= Date.now()) return '';
+  const days = Math.ceil((timeoutUntil - Date.now()) / (24 * 60 * 60 * 1000));
+  return String(Math.max(1, days));
+}
+
+document.getElementById('signOut').onclick=()=>{ auth.signOut(); location.href='index.html'; };
+document.getElementById('sendTempPasswordBtn').onclick=()=>{
+  openPasswordResetModal();
+};
+document.getElementById('postNewsBtn').onclick=async()=>{
+  const title = document.getElementById('newsTitle').value.trim();
+  const body = document.getElementById('newsBody').value.trim();
+  if(!title || !body){ showMessage('Missing Data', 'News title and body are required.'); return; }
+  const status = document.getElementById('newsStatus');
+  status.textContent = 'Posting...';
+  const imageFile = document.getElementById('newsImageFile').files[0];
+  let imageUrl = '';
+  if(imageFile){
+    if(imageFile.size > 900 * 1024){ showMessage('Image Too Large', 'Please upload an image under 900KB.'); status.textContent=''; return; }
+    imageUrl = await new Promise((resolve, reject)=>{
+      const reader = new FileReader();
+      reader.onload = ()=>resolve(reader.result || '');
+      reader.onerror = reject;
+      reader.readAsDataURL(imageFile);
+    });
+  }
+  if(api && api.hasFirebaseFunctions() && api.postCommunityNews){
+    await api.postCommunityNews({title, body, imageUrl});
+  } else {
+    const authUser = auth.currentUser;
+    let postedBy = 'Admin';
+    if(authUser){
+      const u = await db.collection('users').doc(authUser.uid).get();
+      if(u.exists) postedBy = u.data().name || 'Admin';
+    }
+    await db.collection('communityNews').add({
+      title, body, imageUrl, postedBy,
+      createdAt: Date.now()
+    });
+  }
+  document.getElementById('newsTitle').value = '';
+  document.getElementById('newsBody').value = '';
+  document.getElementById('newsImageFile').value = '';
+  status.textContent = 'Posted successfully.';
+  await loadNews();
+};
+initAppUI();
+
+auth.onAuthStateChanged(async user=>{
+  if(!user){ location.href='index.html'; return; }
+  const ud = await db.collection('users').doc(user.uid).get();
+  if(!ud.exists || (ud.data().role!=='admin' && ud.data().role!=='ceo')){
+    auth.signOut();
+    location.href='index.html';
+    return;
+  }
+  await loadAll();
+});
+
+async function loadAll(){
+  await Promise.all([loadUsers(), loadRequests(), loadLogs(), loadNews(), loadActiveRenters(), loadApprovedRenters(), loadSuspiciousGuests()]);
+}
+
+async function loadUsers(){
+  const tbody=document.querySelector('#usersTable tbody');
+  tbody.innerHTML='';
+
+  let rows = [];
+  try{
+    const snap = await db.collection('users').orderBy('name').get();
+    snap.forEach(d=>rows.push({id:d.id,...d.data()}));
+  } catch(err){
+    // Fallback if index or missing field issues occur.
+    const snap = await db.collection('users').get();
+    snap.forEach(d=>rows.push({id:d.id,...d.data()}));
+    rows.sort((a,b)=>(a.name||'').localeCompare(b.name||''));
+  }
+
+  const q=(document.getElementById('userSearch').value||'').toLowerCase();
+  rows.filter(r=>!q || (r.name||'').toLowerCase().includes(q) || (r.email||'').toLowerCase().includes(q) || (r.unitid||'').toLowerCase().includes(q))
+    .forEach(r=>{
+      const tr=document.createElement('tr');
+      textCell(tr, r.name || '');
+      textCell(tr, r.email || '');
+      textCell(tr, r.unitid || '');
+      textCell(tr, r.role || '');
+      textCell(tr, getStatusLabel(r.status || 'active'));
+      textCell(tr, r.canGenerateGuests===false ? 'No' : 'Yes');
+      textCell(tr, r.canUseIdBadge===false ? t('disabled') : t('enabled'));
+
+      const actions = document.createElement('td');
+      const manageBtn = document.createElement('button');
+      manageBtn.className = 'button';
+      manageBtn.textContent = t('manage');
+      manageBtn.onclick = ()=> openManage(r.id);
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.className = 'button';
+      deleteBtn.textContent = t('delete');
+      deleteBtn.style.marginLeft = '8px';
+      deleteBtn.onclick = ()=> deleteUser(r.id);
+
+      actions.appendChild(manageBtn);
+      actions.appendChild(deleteBtn);
+      tr.appendChild(actions);
+      tbody.appendChild(tr);
+    });
+}
+
+document.getElementById('userSearch').addEventListener('input', loadUsers);
+document.getElementById('refreshBtn').onclick = loadAll;
+
+document.getElementById('addUserBtn').onclick=()=>{
+  const html = `<h3>Add User</h3>
+    <label>UID</label><input id="auid" class="input"/>
+    <div style="height:8px"></div><label>Name</label><input id="aname" class="input"/>
+    <div style="height:8px"></div><label>Email</label><input id="aemail" class="input"/>
+    <div style="height:8px"></div><label>Unit ID</label><input id="aunit" class="input"/>
+    <div style="height:8px"></div><label>Role</label>
+    <select id="arole" class="input"><option value="resident">resident</option><option value="renter">renter</option><option value="security">security</option><option value="admin">admin</option><option value="ceo">ceo</option></select>
+    <div style="height:8px"></div><label>Lease Start (renter)</label><input id="aleaseStart" class="input" placeholder="YYYY-MM-DD"/>
+    <div style="height:8px"></div><label>Lease End (renter)</label><input id="aleaseEnd" class="input" placeholder="YYYY-MM-DD"/>
+    <div style="height:8px"></div><label>Can Generate Guests</label>
+    <select id="acan" class="input"><option value="true">Yes</option><option value="false">No</option></select>
+    <div style="height:8px"></div><label>${t('id_badge_access')}</label>
+    <select id="abadge" class="input"><option value="true">${t('enabled')}</option><option value="false">${t('disabled')}</option></select>
+    <div style="display:flex;gap:8px;margin-top:12px"><button id="acreate" class="button">Create</button><button id="acancel" class="button">Cancel</button></div>`;
+
+  showModal(html);
+  document.getElementById('acancel').onclick=()=>closeModal();
+  document.getElementById('acreate').onclick=async ()=>{
+    const uid=document.getElementById('auid').value.trim();
+    if(!uid){ showMessage('Missing Data', 'UID is required.'); return; }
+
+    const leaseStart = document.getElementById('aleaseStart').value.trim();
+    const leaseEnd = document.getElementById('aleaseEnd').value.trim();
+    const payload = {
+      uid,
+      name: document.getElementById('aname').value.trim(),
+      email: document.getElementById('aemail').value.trim(),
+      unitid: document.getElementById('aunit').value.trim(),
+      role: document.getElementById('arole').value,
+      status: 'active',
+      canGenerateGuests: document.getElementById('acan').value==='true',
+      canUseIdBadge: document.getElementById('abadge').value==='true',
+      leaseStart: leaseStart || null,
+      leaseEnd: leaseEnd || null
+    };
+    if(api && api.hasFirebaseFunctions() && api.upsertUserProfile){
+      await api.upsertUserProfile(payload);
+    } else {
+      const fallback = Object.assign({}, payload);
+      delete fallback.uid;
+      await db.collection('users').doc(uid).set(fallback, {merge:true});
+    }
+
+    closeModal();
+    await loadUsers();
+  };
+};
+
+async function openManage(uid){
+  const snap = await db.collection('users').doc(uid).get();
+  const d = snap.exists ? snap.data() : {};
+  let photoUrl = d.photoUrl || '';
+
+  const html = `<h3>Manage User</h3>
+    <label>Name</label><input id="mname" class="input"/>
+    <div style="height:8px"></div><label>Email</label><input id="memail" class="input"/>
+    <div style="height:8px"></div><label>Unit ID</label><input id="munit" class="input"/>
+    <div style="height:8px"></div><label>Role</label>
+    <select id="mrole" class="input"><option value="resident">resident</option><option value="renter">renter</option><option value="security">security</option><option value="admin">admin</option><option value="ceo">ceo</option></select>
+    <div style="height:8px"></div><label>Status</label>
+    <select id="mstatus" class="input"><option value="active">active</option><option value="banned">banned</option><option value="timeout">timeout</option></select>
+    <div style="height:8px"></div><label>${t('timeout_days')}</label>
+    <select id="mtimeoutdays" class="input">
+      <option value="">-</option>
+      <option value="1">1</option><option value="3">3</option><option value="7">7</option><option value="14">14</option>
+      <option value="30">30</option><option value="60">60</option><option value="90">90</option>
+    </select>
+    <div style="height:8px"></div><label>${t('timeout_until')}</label><input id="mtimeout" class="input" disabled/>
+    <div style="height:8px"></div><label>Can Generate Guests</label>
+    <select id="mcan" class="input"><option value="true">Yes</option><option value="false">No</option></select>
+    <div style="height:8px"></div><label>Can Request Renter</label>
+    <select id="mreq" class="input"><option value="true">Yes</option><option value="false">No</option></select>
+    <div style="height:8px"></div><label>${t('id_badge_access')}</label>
+    <select id="mbadge" class="input"><option value="true">${t('enabled')}</option><option value="false">${t('disabled')}</option></select>
+    <div style="height:8px"></div><label>Profile Photo</label>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <img id="mphotoImg" alt="Profile" style="width:64px;height:64px;border-radius:50%;object-fit:cover;border:2px solid #dbe4f0;display:none"/>
+      <div class="small" id="mphotoEmpty">No photo</div>
+    </div>
+    <div style="height:8px"></div><input id="mphotoFile" type="file" accept="image/*" class="input"/>
+    <div id="mphotoStatus" class="small" style="margin-top:6px"></div>
+    <div style="height:8px;display:flex;gap:8px;flex-wrap:wrap">
+      <button id="mphotoUpload" class="button">Upload Photo</button>
+      <button id="mphotoRemove" class="button" style="background:linear-gradient(95deg,#ef4444,#f97316)">Remove Photo</button>
+    </div>
+    <div style="height:10px"></div>
+    <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap"><button id="msave" class="button">Save</button><button id="mclose" class="button">Cancel</button></div>`;
+
+  showModal(html);
+  document.getElementById('mname').value = d.name || '';
+  document.getElementById('memail').value = d.email || '';
+  document.getElementById('munit').value = d.unitid || '';
+  document.getElementById('mrole').value = d.role || 'resident';
+  document.getElementById('mstatus').value = d.status || 'active';
+  document.getElementById('mtimeout').value = d.timeoutUntil || '';
+  document.getElementById('mtimeoutdays').value = getTimeoutDaysValue(d.timeoutUntil);
+  document.getElementById('mcan').value = d.canGenerateGuests===false ? 'false' : 'true';
+  document.getElementById('mreq').value = d.canRequestRenter===false ? 'false' : 'true';
+  document.getElementById('mbadge').value = d.canUseIdBadge===false ? 'false' : 'true';
+  const photoImg = document.getElementById('mphotoImg');
+  const photoEmpty = document.getElementById('mphotoEmpty');
+  if(photoUrl){
+    photoImg.src = photoUrl;
+    photoImg.style.display = 'block';
+    photoEmpty.style.display = 'none';
+  }
+
+  document.getElementById('mphotoUpload').onclick = async ()=>{
+    const statusEl = document.getElementById('mphotoStatus');
+    const file = document.getElementById('mphotoFile').files[0];
+    if(!file){ showMessage('Missing Data', 'Select an image to upload.'); return; }
+    if(file.size > 1024 * 1024){ showMessage('Image Too Large', 'Please upload an image under 1MB.'); return; }
+    statusEl.textContent = 'Uploading...';
+    try{
+      const cloudName = CLOUDINARY_CLOUD_NAME;
+      const uploadPreset = CLOUDINARY_UPLOAD_PRESET;
+      const form = new FormData();
+      form.append('file', file);
+      form.append('upload_preset', uploadPreset);
+      form.append('folder', `profilePhotos/${uid}`);
+
+      const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
+        method: 'POST',
+        body: form
+      });
+      const data = await res.json();
+      if(!res.ok || !data.secure_url){
+        throw new Error(data.error?.message || 'Upload failed.');
+      }
+
+      const url = data.secure_url;
+      if(api && api.hasFirebaseFunctions() && api.upsertUserProfile){
+        await api.upsertUserProfile({uid, photoUrl: url});
+      } else {
+        await db.collection('users').doc(uid).set({photoUrl: url}, {merge:true});
+      }
+      photoUrl = url;
+      photoImg.src = url;
+      photoImg.style.display = 'block';
+      photoEmpty.style.display = 'none';
+      statusEl.textContent = 'Uploaded.';
+    } catch(err){
+      statusEl.textContent = '';
+      showMessage('Upload Failed', err.message || 'Upload failed.');
+    }
+  };
+
+  document.getElementById('mphotoRemove').onclick = async ()=>{
+    const statusEl = document.getElementById('mphotoStatus');
+    try{
+      statusEl.textContent = 'Removing...';
+      if(api && api.hasFirebaseFunctions() && api.upsertUserProfile){
+        await api.upsertUserProfile({uid, photoUrl: ''});
+      } else {
+        await db.collection('users').doc(uid).set({photoUrl: firebase.firestore.FieldValue.delete()}, {merge:true});
+      }
+      photoUrl = '';
+      photoImg.style.display = 'none';
+      photoEmpty.style.display = 'block';
+      statusEl.textContent = 'Removed.';
+    } catch(err){
+      statusEl.textContent = '';
+      showMessage('Remove Failed', err.message || 'Remove failed.');
+    }
+  };
+
+  function syncTimeoutPreview(){
+    const status = document.getElementById('mstatus').value;
+    const days = parseInt(document.getElementById('mtimeoutdays').value || '0', 10);
+    let timeoutValue = d.timeoutUntil || null;
+    if(status === 'timeout' && days > 0){
+      timeoutValue = Date.now() + days * 24 * 60 * 60 * 1000;
+    } else if(status !== 'timeout'){
+      timeoutValue = null;
+    }
+    document.getElementById('mtimeout').value = timeoutValue || '';
+  }
+  document.getElementById('mstatus').onchange = syncTimeoutPreview;
+  document.getElementById('mtimeoutdays').onchange = syncTimeoutPreview;
+  syncTimeoutPreview();
+
+  document.getElementById('msave').onclick = async ()=>{
+    const status = document.getElementById('mstatus').value;
+    const days = parseInt(document.getElementById('mtimeoutdays').value || '0', 10);
+    let timeoutUntil = null;
+    if(status === 'timeout'){
+      if(days <= 0){
+        showMessage('Missing Data', 'Select timeout days for timeout status.');
+        return;
+      }
+      timeoutUntil = Date.now() + days * 24 * 60 * 60 * 1000;
+    }
+    const update = {
+      uid,
+      name: document.getElementById('mname').value.trim(),
+      email: document.getElementById('memail').value.trim(),
+      unitid: document.getElementById('munit').value.trim(),
+      role: document.getElementById('mrole').value,
+      status,
+      timeoutUntil,
+      canGenerateGuests: document.getElementById('mcan').value==='true',
+      canRequestRenter: document.getElementById('mreq').value==='true',
+      canUseIdBadge: document.getElementById('mbadge').value==='true'
+    };
+    if(photoUrl) update.photoUrl = photoUrl;
+    if(api && api.hasFirebaseFunctions() && api.upsertUserProfile){
+      await api.upsertUserProfile(update);
+    } else {
+      const fallback = Object.assign({}, update);
+      delete fallback.uid;
+      await db.collection('users').doc(uid).set(fallback, {merge:true});
+    }
+    closeModal();
+    await loadUsers();
+  };
+
+  document.getElementById('mclose').onclick = ()=> closeModal();
+}
+
+async function deleteUser(uid){
+  showModal(`<h3>Delete User</h3><div class="small" style="margin:8px 0 12px">Delete this user profile?</div><div style="display:flex;gap:8px"><button id="delYes" class="button">Delete</button><button id="delNo" class="button">Cancel</button></div>`);
+  document.getElementById('delNo').onclick = ()=> closeModal();
+  document.getElementById('delYes').onclick = async ()=>{
+    if(api && api.hasFirebaseFunctions() && api.deleteUserProfile){
+      await api.deleteUserProfile({uid});
+    } else {
+      await db.collection('users').doc(uid).delete();
+    }
+    closeModal();
+    await loadUsers();
+  };
+}
+
+async function loadRequests(){
+  const snap = await db.collection('renterRequests').get();
+  const el = document.getElementById('reqList');
+  el.innerHTML='';
+  let count = 0;
+  const rows = [];
+  snap.forEach(d=>rows.push({id:d.id,...d.data()}));
+  rows
+    .filter(r => (r.status || 'pending') === 'pending')
+    .sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))
+    .forEach(r=>{
+      count++;
+      const row = document.createElement('div');
+      row.className = 'card';
+      row.style.marginBottom = '10px';
+
+      const header = document.createElement('div');
+      header.style.display = 'flex';
+      header.style.justifyContent = 'space-between';
+      header.style.alignItems = 'center';
+      header.style.gap = '8px';
+
+      const title = document.createElement('div');
+      title.style.fontWeight = '800';
+      title.textContent = r.name || 'Renter Request';
+
+      const stamp = document.createElement('div');
+      stamp.className = 'small';
+      stamp.textContent = new Date(r.createdAt || Date.now()).toLocaleString();
+
+      header.appendChild(title);
+      header.appendChild(stamp);
+
+      const meta = document.createElement('div');
+      meta.className = 'small';
+      meta.style.marginTop = '6px';
+      meta.innerHTML = `
+        <div><b>Email:</b> ${r.email || '-'}</div>
+        <div><b>Unit:</b> ${r.unitId || '-'}</div>
+        <div><b>Lease Start:</b> ${r.startDate || '-'}</div>
+        <div><b>Lease End:</b> ${r.endDate || '-'}</div>
+        <div><b>Note:</b> ${r.note || '-'}</div>
+        <div><b>Requester:</b> ${r.requesterName || '-'} (${r.requesterUnit || '-'})</div>
+      `;
+
+      const actions = document.createElement('div');
+      actions.style.display = 'flex';
+      actions.style.gap = '8px';
+      actions.style.flexWrap = 'wrap';
+      actions.style.marginTop = '10px';
+
+      const approveBtn = document.createElement('button');
+      approveBtn.className = 'button';
+      approveBtn.textContent = 'Approve';
+      approveBtn.onclick = ()=> approveReq(r.id);
+
+      const denyBtn = document.createElement('button');
+      denyBtn.className = 'button';
+      denyBtn.textContent = 'Deny';
+      denyBtn.onclick = ()=> denyReq(r.id);
+
+      const copyBtn = document.createElement('button');
+      copyBtn.className = 'button';
+      copyBtn.textContent = 'Copy';
+      copyBtn.onclick = async ()=>{
+        const data = {
+          name: r.name || '',
+          email: r.email || '',
+          unitid: r.unitId || '',
+          role: 'renter',
+          status: 'active',
+          canGenerateGuests: false
+        };
+        try{
+          await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
+          showMessage('Copied', 'Renter profile template copied to clipboard.');
+        } catch(_e){
+          showMessage('Copy Failed', 'Clipboard access failed. Copy manually from request details.');
+        }
+      };
+
+      actions.appendChild(approveBtn);
+      actions.appendChild(denyBtn);
+      actions.appendChild(copyBtn);
+      row.appendChild(header);
+      row.appendChild(meta);
+      row.appendChild(actions);
+      el.appendChild(row);
+    });
+
+  document.getElementById('reqBadge').innerHTML = count ? `<span class="badge">${count}</span>` : '';
+}
+
+async function approveReq(id){
+  if(api && api.hasFirebaseFunctions() && api.approveRenterRequest){
+    await api.approveRenterRequest({requestId:id, decision:'approved'});
+  } else {
+    await db.collection('renterRequests').doc(id).update({status:'approved', reviewedAt:Date.now()});
+  }
+  await loadRequests();
+  showMessage('Request Approved', 'Request approved. Create Firebase Auth account and then add profile using the UID in Add User.');
+}
+
+async function denyReq(id){
+  if(api && api.hasFirebaseFunctions() && api.approveRenterRequest){
+    await api.approveRenterRequest({requestId:id, decision:'rejected'});
+  } else {
+    await db.collection('renterRequests').doc(id).update({status:'rejected', reviewedAt:Date.now()});
+  }
+  await loadRequests();
+}
+
+document.getElementById('refreshReqs').onclick=()=>loadRequests();
+
+function setAdminSection(section){
+  const sections = ['Users','Rents','Logs','News','Actions'];
+  sections.forEach(name=>{
+    const btn = document.getElementById(`nav${name}`);
+    const pane = document.getElementById(`section${name}`);
+    const active = name.toLowerCase() === section;
+    if(btn) btn.classList.toggle('active', active);
+    if(pane) pane.classList.toggle('active', active);
+  });
+}
+
+document.getElementById('navUsers').onclick = ()=> setAdminSection('users');
+document.getElementById('navRents').onclick = ()=> setAdminSection('rents');
+document.getElementById('navLogs').onclick = ()=> setAdminSection('logs');
+document.getElementById('navNews').onclick = ()=> setAdminSection('news');
+document.getElementById('navActions').onclick = ()=> setAdminSection('actions');
+
+document.getElementById('adminSectionSelect').onchange = (e)=> setAdminSection(e.target.value);
+
+async function loadNews(){
+  const list = document.getElementById('newsList');
+  list.innerHTML = '';
+  const snap = await db.collection('communityNews').orderBy('createdAt','desc').limit(20).get();
+  snap.forEach(doc=>{
+    const n = doc.data();
+    const item = document.createElement('div');
+    item.className = 'guest-meta small';
+    item.style.marginBottom = '8px';
+    item.className = 'news-card small';
+    item.innerHTML = `<div class="news-head"><div class="news-author">${n.postedBy || 'Admin'}</div><div class="news-time">${new Date(n.createdAt || Date.now()).toLocaleString()}</div></div>
+      <div class="news-title">${n.title || ''}</div>
+      <div class="news-body">${n.body || ''}</div>
+      ${n.imageUrl ? `<img class="news-image" src="${n.imageUrl}" alt="news image"/>` : ''}`;
+    const del = document.createElement('button');
+    del.className = 'button';
+    del.style.marginTop = '8px';
+    del.textContent = 'Delete';
+    del.onclick = async ()=>{
+      if(api && api.hasFirebaseFunctions() && api.deleteCommunityNews){
+        await api.deleteCommunityNews({postId: doc.id});
+      } else {
+        await db.collection('communityNews').doc(doc.id).delete();
+      }
+      await loadNews();
+    };
+    item.appendChild(del);
+    list.appendChild(item);
+  });
+}
+
+async function loadLogs(){
+  const tbody = document.querySelector('#logsTable tbody');
+  tbody.innerHTML='';
+
+  const snap = await db.collection('accessLogs').orderBy('time','desc').limit(200).get();
+  const userNameCache = {};
+
+  const rows = [];
+  for(const d of snap.docs){
+    const o = d.data();
+    const validatorName = await resolveUserName(o.validatedBy, userNameCache);
+    const ownerName = o.ownerName || '';
+    const qrType = o.qrType || (String(o.result || '').toLowerCase().includes('guest') ? 'guest' : (String(o.result || '').toLowerCase().includes('resident') ? 'daily_id' : 'unknown'));
+    rows.push({
+      time: new Date(o.time).toLocaleString(),
+      validatorName,
+      ownerName,
+      unitId: o.unitId || '',
+      vehicleId: o.vehicleId || '',
+      passType: o.passType || '',
+      qrType,
+      result: o.result || '',
+      qrId: o.qrId || '',
+      gate: o.gate || ''
+    });
+  }
+
+  const q = (document.getElementById('logsSearch')?.value || '').toLowerCase();
+  rows.filter(r=>{
+    if(!q) return true;
+    return (
+      r.validatorName.toLowerCase().includes(q) ||
+      r.ownerName.toLowerCase().includes(q) ||
+      r.unitId.toLowerCase().includes(q) ||
+      r.qrId.toLowerCase().includes(q) ||
+      r.result.toLowerCase().includes(q) ||
+      r.gate.toLowerCase().includes(q)
+    );
+  }).forEach(r=>{
+    const tr = document.createElement('tr');
+    textCell(tr, r.time);
+    textCell(tr, r.validatorName);
+    textCell(tr, r.ownerName);
+    textCell(tr, r.unitId);
+    textCell(tr, r.vehicleId);
+    textCell(tr, r.passType);
+    textCell(tr, r.qrType);
+    textCell(tr, r.result);
+    textCell(tr, r.qrId);
+    tbody.appendChild(tr);
+  });
+}
+
+document.getElementById('logsSearch').addEventListener('input', loadLogs);
+
+async function loadSuspiciousGuests(){
+  const list = document.getElementById('suspiciousList');
+  if(!list) return;
+  list.innerHTML = '';
+  const start = new Date();
+  start.setHours(0,0,0,0);
+  const snap = await db.collection('guestQRCodes')
+    .where('createdAt','>=', start.getTime())
+    .get();
+  const counts = {};
+  snap.forEach(d=>{
+    const g = d.data() || {};
+    const owner = g.ownerId || 'unknown';
+    counts[owner] = (counts[owner] || 0) + 1;
+  });
+  const entries = Object.entries(counts)
+    .map(([ownerId,count])=>({ownerId,count}))
+    .sort((a,b)=>b.count-a.count);
+
+  const threshold = 5;
+  const userNameCache = {};
+  let shown = 0;
+  for(const e of entries){
+    if(e.count < threshold) continue;
+    const name = await resolveUserName(e.ownerId, userNameCache);
+    const item = document.createElement('div');
+    item.className = 'small';
+    item.style.marginBottom = '6px';
+    item.textContent = `${name || e.ownerId} | guest passes today: ${e.count}`;
+    list.appendChild(item);
+    shown++;
+  }
+  if(shown === 0){
+    list.innerHTML = '<div class="small">No suspicious guest activity today.</div>';
+  }
+}
+
+document.getElementById('refreshSuspicious').onclick = ()=> loadSuspiciousGuests();
+
+async function loadActiveRenters(){
+  const el = document.getElementById('activeRenters');
+  if(!el) return;
+  el.innerHTML = '';
+  const snap = await db.collection('users').where('role','==','renter').get();
+  const rows = [];
+  snap.forEach(d=>rows.push({id:d.id,...d.data()}));
+  rows
+    .filter(r=>r.status !== 'banned' && r.status !== 'timeout')
+    .sort((a,b)=>(a.name||'').localeCompare(b.name||''))
+    .forEach(r=>{
+      const item = document.createElement('div');
+      item.className = 'card';
+      item.style.marginBottom = '8px';
+      item.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div style="font-weight:800">${r.name || 'Renter'}</div>
+          <div class="small">${r.unitid || 'N/A'}</div>
+        </div>
+        <div class="small" style="margin-top:6px">
+          <div><b>Email:</b> ${r.email || '-'}</div>
+          <div><b>Lease Start:</b> ${r.leaseStart || r.startDate || '-'}</div>
+          <div><b>Lease End:</b> ${r.leaseEnd || r.endDate || '-'}</div>
+          <div><b>Status:</b> ${r.status || 'active'}</div>
+        </div>
+      `;
+      el.appendChild(item);
+    });
+}
+
+document.getElementById('refreshRenters').onclick = ()=> loadActiveRenters();
+
+async function loadApprovedRenters(){
+  const el = document.getElementById('approvedRenters');
+  if(!el) return;
+  el.innerHTML = '';
+  const snap = await db.collection('renterRequests').get();
+  const rows = [];
+  snap.forEach(d=>rows.push({id:d.id,...d.data()}));
+  rows
+    .filter(r => (r.status || '') === 'approved')
+    .sort((a,b)=>(b.reviewedAt||0)-(a.reviewedAt||0))
+    .forEach(r=>{
+      const item = document.createElement('div');
+      item.className = 'card';
+      item.style.marginBottom = '8px';
+      item.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div style="font-weight:800">${r.name || 'Renter'}</div>
+          <div class="small">${r.unitId || '-'}</div>
+        </div>
+        <div class="small" style="margin-top:6px">
+          <div><b>Email:</b> ${r.email || '-'}</div>
+          <div><b>Lease Start:</b> ${r.startDate || '-'}</div>
+          <div><b>Lease End:</b> ${r.endDate || '-'}</div>
+          <div><b>Requester:</b> ${r.requesterName || '-'} (${r.requesterUnit || '-'})</div>
+        </div>
+      `;
+      el.appendChild(item);
+    });
+}
+
+document.getElementById('refreshApproved').onclick = ()=> loadApprovedRenters();
+</script>
+</body>
+</html>
+
+

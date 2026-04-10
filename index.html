@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>SmartGate Login</title>
+<meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>
+<meta name="theme-color" content="#2563eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link id="appFavicon" rel="icon" href="assets/logo-light.png" type="image/png">
+<link id="appAppleTouchIcon" rel="apple-touch-icon" href="assets/logo-light.png">
+<link rel='stylesheet' href='styles.css'>
+<script src='app-ui.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js'></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyAp0aaaircbjj-qP75ok2Bz16ITJCcpPfA",
+  authDomain: "smartgatefirmo.firebaseapp.com",
+  projectId: "smartgatefirmo",
+  storageBucket: "smartgatefirmo.firebasestorage.app",
+  messagingSenderId: "5902764496",
+  appId: "1:5902764496:web:029d3fd990290c9fc211d5",
+  measurementId: "G-6LFVPDT0SN"
+};
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+</script>
+</head>
+<body class="app">
+<div style="position:fixed;top:12px;right:12px;z-index:70;display:flex;gap:8px">
+  <button id="langToggle" class="icon-btn" title="Language">AR</button>
+  <button id="themeToggle" class="icon-btn" title="Dark mode">T</button>
+</div>
+<div class="container center">
+  <div class="logo logo-wordmark logo-login" style="margin:auto">
+    <img class="logo-wordmark-light" src="assets/logo-light.png" alt="SmartGate logo"/>
+    <img class="logo-wordmark-dark" src="assets/logo-dark.png" alt="SmartGate logo dark"/>
+  </div>
+  <h2 data-i18n="smartgate_login">SmartGate Login</h2>
+  <div class="card">
+    <input id="email" class="input" data-i18n-ph="email_ph" placeholder="Email"/>
+    <input id="password" type="password" class="input" data-i18n-ph="password_ph" placeholder="Password"/>
+    <div style="height:8px"></div>
+    <button id="loginBtn" class="button" data-i18n="sign_in">Sign In</button>
+  </div>
+</div>
+
+<script>
+function parseLeaseDate(raw, endOfDay){
+  const value = String(raw || '').trim();
+  if(!value) return null;
+  const isoDay = /^\d{4}-\d{2}-\d{2}$/;
+  if(isoDay.test(value)){
+    return new Date(value + (endOfDay ? 'T23:59:59' : 'T00:00:00'));
+  }
+  const dt = new Date(value);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+function isRenterLeaseAllowed(data){
+  const now = Date.now();
+  const start = parseLeaseDate(data.leaseStart || data.startDate, false);
+  const end = parseLeaseDate(data.leaseEnd || data.endDate, true);
+  if(start && now < start.getTime()) return {ok:false, reason:`Lease starts on ${(data.leaseStart || data.startDate)}`};
+  if(end && now > end.getTime()) return {ok:false, reason:'Lease ended'};
+  return {ok:true, reason:''};
+}
+
+async function routeByRole(userDoc){
+  const role = userDoc.role;
+  if(role==='admin' || role==='ceo') location.href='admin.html';
+  else if(role==='resident') location.href='generate.html';
+  else if(role==='renter'){
+    const lease = isRenterLeaseAllowed(userDoc);
+    if(!lease.ok){
+      alert('Renter account is outside lease window: ' + lease.reason);
+      await auth.signOut();
+      return;
+    }
+    location.href='renter.html';
+  }
+  else if(role==='security') location.href='scanner.html';
+  else { alert('Unknown role'); await auth.signOut(); }
+}
+
+document.getElementById('loginBtn').onclick = async () => {
+  const email = document.getElementById('email').value.trim();
+  const pass = document.getElementById('password').value.trim();
+  if(!email || !pass){ alert('Enter email & password'); return; }
+  try{
+    const cred = await auth.signInWithEmailAndPassword(email, pass);
+    const snap = await db.collection('users').doc(cred.user.uid).get();
+    if(!snap.exists){ alert('No account found'); auth.signOut(); return; }
+    await routeByRole(snap.data());
+  }catch(e){ alert('Sign in error: '+e.message); }
+};
+
+// auto redirect if already logged in
+auth.onAuthStateChanged(async user=>{
+  if(!user) return;
+  const snap = await db.collection('users').doc(user.uid).get();
+  if(!snap.exists){ auth.signOut(); return; }
+  await routeByRole(snap.data());
+});
+initAppUI();
+</script>
+</body>
+</html>
+

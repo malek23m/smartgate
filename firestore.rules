@@ -1,0 +1,113 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function roleFromClaims() {
+      return signedIn() && request.auth.token.role is string
+        ? request.auth.token.role
+        : '';
+    }
+
+    function roleFromProfile() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : '';
+    }
+
+    function role() {
+      return roleFromClaims() != '' ? roleFromClaims() : roleFromProfile();
+    }
+
+    function isAdmin() {
+      return signedIn() && (role() == 'admin' || role() == 'ceo');
+    }
+
+    function isSecurity() {
+      return signedIn() && (role() == 'security' || role() == 'ceo');
+    }
+
+    function isResident() {
+      return signedIn() && (role() == 'resident' || role() == 'renter' || role() == 'ceo');
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    match /users/{uid} {
+      allow read: if isSelf(uid) || isAdmin() || isSecurity();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isSelf(uid)
+          && request.resource.data.diff(resource.data).changedKeys().hasOnly([
+            'photoUrl'
+          ])
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.timeoutUntil == resource.data.timeoutUntil
+          && request.resource.data.canGenerateGuests == resource.data.canGenerateGuests
+          && request.resource.data.canRequestRenter == resource.data.canRequestRenter
+          && request.resource.data.canUseIdBadge == resource.data.canUseIdBadge
+          && request.resource.data.leaseStart == resource.data.leaseStart
+          && request.resource.data.leaseEnd == resource.data.leaseEnd
+          && request.resource.data.gate == resource.data.gate
+          && request.resource.data.unitid == resource.data.unitid
+          && request.resource.data.email == resource.data.email
+          && request.resource.data.name == resource.data.name);
+    }
+
+    match /renterRequests/{requestId} {
+      allow read: if isAdmin();
+      allow create: if isResident()
+        && request.resource.data.requesterUid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.keys().hasOnly([
+          'name',
+          'email',
+          'unitId',
+          'startDate',
+          'endDate',
+          'note',
+          'status',
+          'createdAt',
+          'requesterUid',
+          'requesterName',
+          'requesterUnit'
+        ]);
+      allow update, delete: if isAdmin();
+    }
+
+    match /guestQRCodes/{id} {
+      allow read: if isResident() || isSecurity() || isAdmin();
+      allow write: if false; // backend callable functions only
+    }
+
+    match /accessLogs/{id} {
+      allow read: if isSecurity() || isAdmin();
+      allow write: if false; // backend callable functions only
+    }
+
+    match /communityNews/{id} {
+      allow read: if signedIn();
+      allow write: if false; // backend callable functions only
+    }
+
+    // Legacy collections kept read-only from client for compatibility.
+    match /guestQRs/{id} {
+      allow read: if isResident() || isSecurity() || isAdmin();
+      allow write: if false;
+    }
+
+    match /dailyQRs/{id} {
+      allow read: if isResident() || isSecurity() || isAdmin();
+      allow write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

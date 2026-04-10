@@ -1,0 +1,352 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>Renter - SmartGate</title>
+<meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>
+<meta name="theme-color" content="#2563eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link id="appFavicon" rel="icon" href="assets/logo-light.png" type="image/png">
+<link id="appAppleTouchIcon" rel="apple-touch-icon" href="assets/logo-light.png">
+<link rel='stylesheet' href='styles.css'>
+<script src='app-ui.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js'></script>
+<script src='https://www.gstatic.com/firebasejs/8.10.1/firebase-functions.js'></script>
+<script src='backend-api.js'></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
+</head>
+<body class="app page-renter">
+<div class="container">
+  <div class="header">
+    <div class="brand">
+      <div class="logo logo-wordmark">
+        <img class="logo-wordmark-light" src="assets/logo-light.png" alt="SmartGate logo"/>
+        <img class="logo-wordmark-dark" src="assets/logo-dark.png" alt="SmartGate logo dark"/>
+      </div>
+      <div class="brand-meta">
+        <div class="title">SmartGate</div>
+        <div class="small" data-i18n="renter_dashboard">Renter Dashboard</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button id="langToggle" class="icon-btn" title="Language">AR</button>
+      <button id="themeToggle" class="icon-btn" title="Dark mode">T</button>
+      <button id="signOut" class="button" data-i18n="sign_out">Sign out</button>
+    </div>
+  </div>
+
+  <div class="layout-grid">
+    <div class="content-stack">
+      <div class="card social-top">
+        <div class="social-avatar">SG</div>
+        <div>
+          <div class="title">Resident Social Hub</div>
+          <div class="small">Quick access to badge, guest pass, and community updates.</div>
+        </div>
+      </div>
+
+      <div class="card center">
+        <div class="tab-controls">
+          <button class="button tab-button" id="tabBadge" data-i18n="id_badge">ID Badge</button>
+          <button class="button tab-button" id="tabGuest" data-i18n="guest_pass">Guest Pass</button>
+          <button class="button tab-button" id="tabNews" data-i18n="community">Community</button>
+        </div>
+
+        <div id="badgeTab">
+          <div class="qr-wrap"><canvas id="dailyQR" class="qr-canvas-large"></canvas></div>
+          <div class="small" id="badgeUnit"></div>
+        </div>
+
+        <div id="guestTab" style="display:none">
+          <input id="guestName" class="input" data-i18n-ph="guest_name" placeholder="Guest Name"/>
+          <div style="height:8px"></div>
+          <input id="vehicleId" class="input" data-i18n-ph="vehicle_id" placeholder="Vehicle ID (Plate)"/>
+          <div style="height:8px"></div>
+          <select id="passType" class="input">
+            <option value="gate_pass" data-i18n="gate_pass">Gate Pass</option>
+            <option value="beach_pass" data-i18n="beach_pass">Beach Pass</option>
+          </select>
+          <button id="genGuest" class="button" style="margin-top:8px" data-i18n="generate_guest_qr">Generate Guest QR</button>
+          <div id="guestStatus" class="small" style="margin-top:8px"></div>
+          <div class="qr-wrap"><canvas id="guestQR" class="qr-canvas-large"></canvas></div>
+          <div id="guestMeta" class="guest-meta small" style="display:none"></div>
+        </div>
+
+        <div id="newsTab" style="display:none;text-align:left">
+          <div id="newsFeed"></div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="side-stack">
+      <div class="card">
+        <div class="side-title">Community Style</div>
+        <div class="small">Your feed now uses social-style post cards with reactions and media.</div>
+      </div>
+    </aside>
+  </div>
+</div>
+<div id="modalRoot" style="display:none"></div>
+
+<script>
+const firebaseConfig = {"apiKey":"AIzaSyAp0aaaircbjj-qP75ok2Bz16ITJCcpPfA","authDomain":"smartgatefirmo.firebaseapp.com","projectId":"smartgatefirmo"};
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+const api = window.SmartGateAPI || null;
+initAppUI();
+let currentUid = '';
+let currentUserData = null;
+
+document.getElementById('signOut').onclick = ()=>{ auth.signOut(); location.href='index.html'; };
+document.getElementById('tabBadge').onclick = ()=> setTab('badge');
+document.getElementById('tabGuest').onclick = ()=> setTab('guest');
+document.getElementById('tabNews').onclick = ()=> setTab('news');
+
+function setTab(tab){
+  document.getElementById('badgeTab').style.display = tab === 'badge' ? 'block' : 'none';
+  document.getElementById('guestTab').style.display = tab === 'guest' ? 'block' : 'none';
+  document.getElementById('newsTab').style.display = tab === 'news' ? 'block' : 'none';
+  document.getElementById('tabBadge').classList.toggle('inactive', tab !== 'badge');
+  document.getElementById('tabGuest').classList.toggle('inactive', tab !== 'guest');
+  document.getElementById('tabNews').classList.toggle('inactive', tab !== 'news');
+}
+
+function showModal(title, body){
+  const root = document.getElementById('modalRoot');
+  root.innerHTML = `<div class="modal-backdrop" onclick="closeModal(event)"><div class="modal" onclick="event.stopPropagation()"><h3>${title}</h3><div class="small" style="margin:8px 0 12px">${body}</div><button class="button" onclick="closeModal(event)">OK</button></div></div>`;
+  root.style.display = 'block';
+}
+function closeModal(e){ if(e) e.stopPropagation(); const root=document.getElementById('modalRoot'); root.style.display='none'; root.innerHTML=''; }
+function safeToken(v){ return String(v||'').replace(/[|]/g,'/').trim(); }
+function createResidentPayload({uid, unitId, ownerName, dateText}){ return `SG1|R|${safeToken(uid)}|${safeToken(unitId)}|${safeToken(ownerName)}|${safeToken(dateText)}`; }
+function createGuestPayload({qrId, unitId, guestName, vehicleId, passType}){ return `SG1|G|${safeToken(qrId)}|${safeToken(unitId)}|${safeToken(guestName)}|${safeToken(vehicleId)}|${safeToken(passType)}`; }
+function qrSize(){ return Math.min(340, Math.max(240, window.innerWidth - 70)); }
+
+function getLeaseAccessState(data){
+  const now = Date.now();
+  const startRaw = data.leaseStart || data.startDate || '';
+  const endRaw = data.leaseEnd || data.endDate || '';
+  function parseLeaseDate(raw, endOfDay){
+    const value = String(raw || '').trim();
+    if(!value) return null;
+    const isoDay = /^\d{4}-\d{2}-\d{2}$/;
+    if(isoDay.test(value)){
+      return new Date(value + (endOfDay ? 'T23:59:59' : 'T00:00:00'));
+    }
+    const dt = new Date(value);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  if(startRaw){
+    const start = parseLeaseDate(startRaw, false);
+    if(start && now < start.getTime()){
+      return {allowed:false, title:'Lease Not Started', message:`Your lease starts on ${startRaw}.`};
+    }
+  }
+  if(endRaw){
+    const end = parseLeaseDate(endRaw, true);
+    if(end && now > end.getTime()){
+      return {allowed:false, title:'Lease Ended', message:'Your lease has ended. This dashboard is locked.'};
+    }
+  }
+  return {allowed:true, title:'', message:''};
+}
+
+function getAccountRestriction(userData){
+  const now = Date.now();
+  const status = userData.status || 'active';
+  if(status === 'banned'){
+    return { blocked: true, title: t('access_denied'), message: 'Your account is banned.' };
+  }
+  if(status === 'timeout'){
+    const until = Number(userData.timeoutUntil || 0);
+    if(until > now){
+      return { blocked: true, title: t('access_denied'), message: `Your account is timed out until ${new Date(until).toLocaleString()}.` };
+    }
+  }
+  return { blocked: false, title: '', message: '' };
+}
+
+async function renderBadge(data, uid){
+  if(data.canUseIdBadge === false){
+    document.getElementById('dailyQR').width = 0;
+    document.getElementById('dailyQR').height = 0;
+    document.getElementById('badgeUnit').textContent = t('badge_blocked');
+    return;
+  }
+  let dateText = new Date().toISOString().slice(0,10);
+  let payload = createResidentPayload({uid, unitId:data.unitid||'', ownerName:data.name||'', dateText});
+  try{
+    if(api && api.hasFirebaseFunctions() && api.createResidentBadge){
+      const secure = await api.createResidentBadge({});
+      if(secure && secure.qrPayload){
+        payload = secure.qrPayload;
+        dateText = secure.dateText || dateText;
+      }
+    }
+  } catch(err){
+    console.warn('createResidentBadge fallback:', (api && api.messageFromError) ? api.messageFromError(err) : err);
+  }
+  await QRCode.toCanvas(document.getElementById('dailyQR'), payload, {width: qrSize(), margin:1});
+  document.getElementById('badgeUnit').textContent = `Name: ${data.name||'N/A'} | Unit: ${data.unitid||'N/A'} | ID: ${uid} | Date: ${dateText}`;
+}
+
+async function loadNews(){
+  const feed = document.getElementById('newsFeed');
+  feed.innerHTML='';
+  const snap = await db.collection('communityNews').orderBy('createdAt','desc').limit(20).get();
+  if(snap.empty){ feed.innerHTML=`<div class="small">${t('no_community_posts')}</div>`; return; }
+  snap.forEach(doc=>{
+    const n = doc.data();
+    const likes = Number(n.likes || 0);
+    const dislikes = Number(n.dislikes || 0);
+    const myVote = (n.voteBy && currentUid) ? Number(n.voteBy[currentUid] || 0) : 0;
+    const item = document.createElement('div');
+    item.className='news-card';
+    item.innerHTML = `<div class="news-head"><div class="news-author">${n.postedBy||'Admin'}</div><div class="news-time">${new Date(n.createdAt||Date.now()).toLocaleString()}</div></div><div class="news-title">${n.title||''}</div><div class="news-body">${n.body||''}</div>${n.imageUrl ? `<img class="news-image" src="${n.imageUrl}" alt="news image"/>` : ''}<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><button class="button" data-like="${doc.id}" style="min-height:36px;padding:6px 10px;opacity:${myVote===1?'1':'0.85'}">${t('likes')} (${likes})</button><button class="button" data-dislike="${doc.id}" style="min-height:36px;padding:6px 10px;opacity:${myVote===-1?'1':'0.85'}">${t('dislikes')} (${dislikes})</button></div>`;
+    feed.appendChild(item);
+    item.querySelector(`[data-like="${doc.id}"]`).onclick = ()=> voteNews(doc.id, 1);
+    item.querySelector(`[data-dislike="${doc.id}"]`).onclick = ()=> voteNews(doc.id, -1);
+  });
+}
+
+async function voteNews(postId, vote){
+  if(!currentUid) return;
+  if(api && api.hasFirebaseFunctions() && api.voteCommunityNews){
+    try{
+      await api.voteCommunityNews({postId, vote});
+      await loadNews();
+      return;
+    } catch(err){
+      console.warn('voteCommunityNews fallback:', (api && api.messageFromError) ? api.messageFromError(err) : err);
+    }
+  }
+  const ref = db.collection('communityNews').doc(postId);
+  await db.runTransaction(async tx=>{
+    const snap = await tx.get(ref);
+    if(!snap.exists) return;
+    const data = snap.data() || {};
+    const voteBy = data.voteBy || {};
+    const prev = Number(voteBy[currentUid] || 0);
+    let likes = Number(data.likes || 0);
+    let dislikes = Number(data.dislikes || 0);
+    if(prev === vote){
+      delete voteBy[currentUid];
+      if(vote===1) likes = Math.max(0, likes-1);
+      if(vote===-1) dislikes = Math.max(0, dislikes-1);
+    } else {
+      voteBy[currentUid] = vote;
+      if(prev===1) likes = Math.max(0, likes-1);
+      if(prev===-1) dislikes = Math.max(0, dislikes-1);
+      if(vote===1) likes += 1;
+      if(vote===-1) dislikes += 1;
+    }
+    tx.set(ref, { voteBy, likes, dislikes }, { merge: true });
+  });
+  await loadNews();
+}
+
+async function setupGuestGenerator(){
+  document.getElementById('genGuest').onclick = async ()=>{
+    const btn = document.getElementById('genGuest');
+    const status = document.getElementById('guestStatus');
+    const name = document.getElementById('guestName').value.trim();
+    const vehicleId = document.getElementById('vehicleId').value.trim().toUpperCase();
+    const passType = document.getElementById('passType').value;
+    if(!name || !vehicleId){ showModal('Missing Data', 'Guest name and vehicle ID are required.'); return; }
+    btn.disabled = true;
+    status.textContent = 'Generating...';
+    try{
+      const unitId = currentUserData.unitid || '';
+      let payload = '';
+      let expiresAt = Date.now() + 24*60*60*1000;
+      if(api && api.hasFirebaseFunctions() && api.createGuestPass){
+        const secure = await api.createGuestPass({guestName:name, vehicleId, passType});
+        payload = secure.qrPayload || '';
+        expiresAt = Number(secure.expiresAt || expiresAt);
+      } else {
+        const ref = db.collection('guestQRCodes').doc();
+        const qrId = `G-${ref.id}`;
+        payload = createGuestPayload({qrId, unitId, guestName:name, vehicleId, passType});
+        await ref.set({
+          ownerId: currentUid,
+          ownerName: currentUserData.name || '',
+          unitId,
+          guestName: name,
+          vehicleId,
+          passType,
+          qrId,
+          qrPayload: payload,
+          passVersion:'SG1',
+          createdAt: Date.now(),
+          expiresAt
+        });
+      }
+      if(!payload){ throw new Error('Guest payload is empty.'); }
+      await QRCode.toCanvas(document.getElementById('guestQR'), payload, {width: qrSize(), margin: 1});
+      const meta = document.getElementById('guestMeta');
+      meta.style.display = 'block';
+      meta.innerHTML = `Guest: ${name}<br>Inviter: ${currentUserData.name || 'N/A'}<br>Vehicle: ${vehicleId}<br>Unit: ${unitId || 'N/A'}<br>Type: ${passType}<br>Expires: ${new Date(expiresAt).toLocaleString()}`;
+      status.textContent = 'Guest pass generated.';
+    } catch(err){
+      status.textContent = 'Guest pass failed.';
+      showModal('Guest Pass Error', err.message || 'Unknown error');
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
+auth.onAuthStateChanged(async user=>{
+  if(!user){ location.href='index.html'; return; }
+  const ud = await db.collection('users').doc(user.uid).get();
+  if(!ud.exists){ auth.signOut(); location.href='index.html'; return; }
+  const data = ud.data();
+  const restriction = getAccountRestriction(data);
+  if(restriction.blocked){
+    showModal(restriction.title, restriction.message);
+    auth.signOut();
+    location.href='index.html';
+    return;
+  }
+  const role = data.role;
+  if(role!=='renter' && role!=='ceo'){
+    showModal('Access Denied', 'This page is for renter accounts only.');
+    auth.signOut();
+    location.href='index.html';
+    return;
+  }
+  if(role === 'renter'){
+    const leaseState = getLeaseAccessState(data);
+    if(!leaseState.allowed){
+      showModal(leaseState.title, leaseState.message);
+      auth.signOut();
+      location.href='index.html';
+      return;
+    }
+  }
+  currentUid = user.uid;
+  currentUserData = data;
+  setTab('badge');
+  await renderBadge(data, user.uid);
+  await setupGuestGenerator();
+  await loadNews();
+
+  if(data.canUseIdBadge === false){
+    document.getElementById('tabBadge').style.display = 'none';
+    setTab('guest');
+  }
+});
+
+window.addEventListener('resize', async ()=>{
+  const user = auth.currentUser;
+  if(!user || !currentUserData) return;
+  await renderBadge(currentUserData, user.uid);
+});
+</script>
+</body>
+</html>

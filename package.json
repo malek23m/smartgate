@@ -1,0 +1,11 @@
+{
+  "name": "smartgate-v1",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SmartGate local web app runner",
+  "scripts": {
+    "dev": "node local-server.js",
+    "dev:phone": "set HOST=0.0.0.0&& set PORT=5500&& node local-server.js",
+    "start": "node local-server.js"
+  }
+}
